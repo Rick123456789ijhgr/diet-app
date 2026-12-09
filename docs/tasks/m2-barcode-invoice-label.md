@@ -1,8 +1,8 @@
 # 任務書：模組二「條碼、發票、營養標示」實作
 
-> 狀態：Phase 0（#68）、Phase 1（#69）、Phase 2（#73）已完成；Phase 4 拆成 #101–#105 審查中；Phase 3 暫緩；下一步 Phase 5（工作台）
+> 狀態：Phase 0（#68）、Phase 1（#69）、Phase 2（#73）、Phase 4（#101–#105）、Phase 5（#106–#109）已完成；剩 Phase 3（電子發票，暫緩）
 > 對應：`docs/module-map.md` 模組二那行、ADR 0004（即時掃描 vs 靜態照片）、ADR 0005（E2 指標）
-> 使用方式：每次只交給 AI 工具一個 Phase，一個 Phase 一個 PR。
+> 使用方式：每次只交給 AI 工具一個 Phase；Phase 較大時拆成數個小 PR（依賴前一個的疊在它的分支上）。
 
 ---
 
@@ -297,6 +297,20 @@ func Parse(left, right []byte) (Invoice, error)   // right 可為 nil
 - 預填規則：只填空欄位；`per_100g`／`per_100ml` 都填到 `per_100`，兩者同時出現時不填；`content_unit` 空著時依每 100 公克／毫升欄（沒有時依每份量的單位）填 g 或 ml；超出草稿允許範圍的值略過。
 
 ---
+
+### 10.2 Phase 4（2026-12-09，Hsu0930 同意）
+
+- 拆成 5 個 PR：`barcode.ParseScan`（#101）→ `product.Service.ByGTIN`（#102）→ pgstore 實作（#103）→ `barcode.Service.Lookup`（#104）→ HTTP 端點（#105）。
+- 店內碼範圍採 GS1 限定流通碼，比本任務書第 7 節字面的「2 開頭的 EAN-13」大：EAN-13 前綴 20–29、UPC-A 開頭 2／4（13 碼形式的 02／04）、EAN-8 開頭 0／2；指示碼不為 0 的 GTIN-14 不算。
+- 第一次由 `openapi/openapi.yaml` 產生 Go 程式（`api/gen/openapi/appapi`，`make gen` 已加入）；APP API 的轉接層在 `internal/appapi`。產生的路由也註冊 `/healthz`，因此改由它提供（回應不變）。
+- `POST /invoices/parse` 在 Phase 3 之前回 501 `NOT_IMPLEMENTED`。
+
+### 10.3 Phase 5（2026-12-09，Hsu0930 同意；規格 #106 請 Rick 審核）
+
+- 「有真值時並列真值、判定沿用 `score_fields`」：評分邏輯在 Python，所以新增工作台專用的 `WorkbenchService.ReadLabel`（`POST /workbench/v1/dev/label-read`），讀取與評分都在 Python；產品用的 `ParseLabel` 不動。
+- `LabelServicer.read` 由 `ParseLabel` 與 `ReadLabel` 共用（同一個 OCR 引擎與快取）；`evaluation.label.compare_fields` 由工作台逐格顯示與 E2 的 `score_fields` 共用。
+- 工作台合成營養標示（`nutrition` 場景）的真值加上 `LABEL_TRUTH` 欄位值；旋轉、縮放退化後保留欄位值、拿掉四角。
+- 頁面為單張檢視的「標示讀取」任務（`/m1/inspect/label_read`），不另開頁面；前處理參數與「營養標示」任務共用。
 
 ## 11. 完成定義（每個 Phase 都適用）
 

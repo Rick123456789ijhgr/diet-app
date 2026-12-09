@@ -15,7 +15,7 @@
 | 文件 | 範圍 | 狀態 |
 | --- | --- | --- |
 | [`tasks/m1-preprocess.md`](tasks/m1-preprocess.md) | 模組一：影像前處理 | Phase 1–5 完成 |
-| [`tasks/m2-barcode-invoice-label.md`](tasks/m2-barcode-invoice-label.md) | 模組二：條碼查詢、電子發票、營養標示讀取 | Phase 0–2 完成；Phase 4 審查中；Phase 3 暫緩 |
+| [`tasks/m2-barcode-invoice-label.md`](tasks/m2-barcode-invoice-label.md) | 模組二：條碼查詢、電子發票、營養標示讀取 | Phase 0–2、4、5 完成；Phase 3（電子發票）暫緩 |
 | [`tasks/workbench-react.md`](tasks/workbench-react.md) | 開發工作台改版（React＋Go）與冷啟動上傳 | 已實作 |
 
 ## 架構決策（`adr/`）
