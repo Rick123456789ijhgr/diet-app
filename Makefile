@@ -90,5 +90,6 @@ OPENAPI_TS := openapi-typescript@7.13.0
 gen:
 	cd proto && buf generate
 	cd api && go run $(OAPI_CODEGEN) -generate types,std-http-server,strict-server -package workbenchapi -o gen/openapi/workbenchapi/workbench.gen.go ../openapi/workbench.yaml
+	cd api && go run $(OAPI_CODEGEN) -generate types,std-http-server,strict-server -package appapi -o gen/openapi/appapi/app.gen.go ../openapi/openapi.yaml
 	npx --yes $(OPENAPI_TS) openapi/workbench.yaml -o workbench/src/api/gen/workbench.ts
 	@echo "TODO: 加入 sqlc、APP 的 openapi-generator 指令"

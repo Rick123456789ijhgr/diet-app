@@ -26,12 +26,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/your-org/diet-app/api/internal/appapi"
 	"github.com/your-org/diet-app/api/internal/auth"
+	"github.com/your-org/diet-app/api/internal/barcode"
 	"github.com/your-org/diet-app/api/internal/coldstart"
 	"github.com/your-org/diet-app/api/internal/pgstore"
 	"github.com/your-org/diet-app/api/internal/platform/aiclient"
 	"github.com/your-org/diet-app/api/internal/platform/httpmw"
 	"github.com/your-org/diet-app/api/internal/platform/objstore"
+	"github.com/your-org/diet-app/api/internal/product"
 	"github.com/your-org/diet-app/api/internal/webui"
 	"github.com/your-org/diet-app/api/internal/workbench"
 )
@@ -55,24 +58,23 @@ func run(logger *slog.Logger) error {
 	defer ai.Close()
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
+	appOpts := appapi.Options{Logger: logger}
 	opts := workbench.Options{
 		DevTools: devTools, Logger: logger, SecureCookie: os.Getenv("WORKBENCH_SECURE_COOKIE") == "1",
 	}
 	if db, objects := openStorage(logger); db != nil {
 		defer db.Close()
 		opts.Auth = auth.NewService(db)
+		appOpts.Barcode = barcode.NewService(product.NewService(db.Products()))
 		if objects != nil {
 			opts.Coldstart = coldstart.NewService(db, objects, workbench.NewPreprocessor(ai, ai), logger)
 		}
 	}
+	// APP API（openapi/openapi.yaml），含 GET /healthz
+	appapi.Register(mux, appOpts)
 	mux.Handle("/workbench/", workbench.NewHTTPHandler(workbench.NewService(ai), opts))
 	// 其餘路徑交給工作台前端（前端路由一律回 index.html）
 	mux.Handle("/", webui.Handler())
-	// TODO: 依 openapi/openapi.yaml 以 oapi-codegen 產生路由後註冊各領域 handler
 
 	srv := &http.Server{
 		Addr:              listenAddr(os.Getenv("HOST"), getenv("PORT", "8080"), devTools),
