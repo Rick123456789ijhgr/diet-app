@@ -1,3 +1,4 @@
+from dietai.v1 import label_pb2 as _label_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
@@ -315,3 +316,47 @@ class ListFoldersResponse(_message.Message):
     JSON_FIELD_NUMBER: _ClassVar[int]
     json: str
     def __init__(self, json: _Optional[str] = ...) -> None: ...
+
+class ReadLabelRequest(_message.Message):
+    __slots__ = ("image_id", "config_json")
+    IMAGE_ID_FIELD_NUMBER: _ClassVar[int]
+    CONFIG_JSON_FIELD_NUMBER: _ClassVar[int]
+    image_id: str
+    config_json: str
+    def __init__(self, image_id: _Optional[str] = ..., config_json: _Optional[str] = ...) -> None: ...
+
+class LabelTruthCell(_message.Message):
+    __slots__ = ("field", "column", "expected", "got", "correct")
+    FIELD_FIELD_NUMBER: _ClassVar[int]
+    COLUMN_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_FIELD_NUMBER: _ClassVar[int]
+    GOT_FIELD_NUMBER: _ClassVar[int]
+    CORRECT_FIELD_NUMBER: _ClassVar[int]
+    field: str
+    column: str
+    expected: _label_pb2.LabelQuantity
+    got: _label_pb2.LabelQuantity
+    correct: bool
+    def __init__(self, field: _Optional[str] = ..., column: _Optional[str] = ..., expected: _Optional[_Union[_label_pb2.LabelQuantity, _Mapping]] = ..., got: _Optional[_Union[_label_pb2.LabelQuantity, _Mapping]] = ..., correct: _Optional[bool] = ...) -> None: ...
+
+class LabelTruthScore(_message.Message):
+    __slots__ = ("columns", "correct", "total", "cells")
+    COLUMNS_FIELD_NUMBER: _ClassVar[int]
+    CORRECT_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_FIELD_NUMBER: _ClassVar[int]
+    CELLS_FIELD_NUMBER: _ClassVar[int]
+    columns: _containers.RepeatedScalarFieldContainer[str]
+    correct: int
+    total: int
+    cells: _containers.RepeatedCompositeFieldContainer[LabelTruthCell]
+    def __init__(self, columns: _Optional[_Iterable[str]] = ..., correct: _Optional[int] = ..., total: _Optional[int] = ..., cells: _Optional[_Iterable[_Union[LabelTruthCell, _Mapping]]] = ...) -> None: ...
+
+class ReadLabelResponse(_message.Message):
+    __slots__ = ("reading", "truth", "truth_error")
+    READING_FIELD_NUMBER: _ClassVar[int]
+    TRUTH_FIELD_NUMBER: _ClassVar[int]
+    TRUTH_ERROR_FIELD_NUMBER: _ClassVar[int]
+    reading: _label_pb2.ParseLabelResponse
+    truth: LabelTruthScore
+    truth_error: str
+    def __init__(self, reading: _Optional[_Union[_label_pb2.ParseLabelResponse, _Mapping]] = ..., truth: _Optional[_Union[LabelTruthScore, _Mapping]] = ..., truth_error: _Optional[str] = ...) -> None: ...

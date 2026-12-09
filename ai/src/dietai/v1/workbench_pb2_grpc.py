@@ -112,6 +112,11 @@ class WorkbenchServiceStub:
                 request_serializer=dietai_dot_v1_dot_workbench__pb2.ListFoldersRequest.SerializeToString,
                 response_deserializer=dietai_dot_v1_dot_workbench__pb2.ListFoldersResponse.FromString,
                 _registered_method=True)
+        self.ReadLabel = channel.unary_unary(
+                '/dietai.v1.WorkbenchService/ReadLabel',
+                request_serializer=dietai_dot_v1_dot_workbench__pb2.ReadLabelRequest.SerializeToString,
+                response_deserializer=dietai_dot_v1_dot_workbench__pb2.ReadLabelResponse.FromString,
+                _registered_method=True)
 
 
 class WorkbenchServiceServicer:
@@ -248,6 +253,14 @@ class WorkbenchServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ReadLabel(self, request, context):
+        """營養標示讀取（模組二 Phase 5）：與 LabelService.ParseLabel 同一個流程（read_label），
+        暫存影像帶有欄位真值時另以 evaluation.label.score_fields 評分
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_WorkbenchServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -345,6 +358,11 @@ def add_WorkbenchServiceServicer_to_server(servicer, server):
                     servicer.ListFolders,
                     request_deserializer=dietai_dot_v1_dot_workbench__pb2.ListFoldersRequest.FromString,
                     response_serializer=dietai_dot_v1_dot_workbench__pb2.ListFoldersResponse.SerializeToString,
+            ),
+            'ReadLabel': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReadLabel,
+                    request_deserializer=dietai_dot_v1_dot_workbench__pb2.ReadLabelRequest.FromString,
+                    response_serializer=dietai_dot_v1_dot_workbench__pb2.ReadLabelResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -863,6 +881,33 @@ class WorkbenchService:
             '/dietai.v1.WorkbenchService/ListFolders',
             dietai_dot_v1_dot_workbench__pb2.ListFoldersRequest.SerializeToString,
             dietai_dot_v1_dot_workbench__pb2.ListFoldersResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReadLabel(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/dietai.v1.WorkbenchService/ReadLabel',
+            dietai_dot_v1_dot_workbench__pb2.ReadLabelRequest.SerializeToString,
+            dietai_dot_v1_dot_workbench__pb2.ReadLabelResponse.FromString,
             options,
             channel_credentials,
             insecure,

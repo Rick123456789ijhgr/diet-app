@@ -651,6 +651,39 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /workbench/v1/dev/label-read:
+    post:
+      operationId: readLabel
+      summary: 營養標示讀取（前處理 → OCR → 欄位解析 → 邏輯驗證；有真值時評分）
+      description: |
+        與冷啟動上傳使用的 LabelService.ParseLabel 同一個流程；config 為 LabelReadConfig。
+        暫存影像帶有欄位真值（合成營養標示）時，另以 E2 的判定方式（evaluation.label.score_fields）評分。
+      tags: [dev]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfigRequest"
+      responses:
+        "200":
+          description: 讀取結果（只是候選值）與真值比對
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelReadResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: OCR 引擎無法使用（OCR_UNAVAILABLE，例如沒有安裝 PaddleOCR 環境）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /workbench/v1/dev/food:
     post:
       operationId: preprocessFood
@@ -1552,6 +1585,134 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Step"
+    LabelReadResult:
+      type: object
+      required: [image, quad, columns, cells, fields, lines, boxes, checks, ocr_engine, warnings, steps]
+      properties:
+        image:
+          $ref: "#/components/schemas/ImageOutput"
+          description: 前處理後、交給 OCR 的影像；boxes 的座標在這張影像上
+        quad:
+          type: array
+          description: 原圖上的表格四角（左上起順時針）；找不到或未定位時為空
+          items:
+            $ref: "#/components/schemas/Point"
+        columns:
+          type: array
+          items:
+            type: string
+          description: 判斷出的欄基準，由左到右；判斷不出時為空
+        cells:
+          type: array
+          items:
+            $ref: "#/components/schemas/LabelReadingCell"
+          description: 已確定欄基準的格
+        fields:
+          type: array
+          items:
+            $ref: "#/components/schemas/LabelFieldValues"
+          description: 每個欄位由左到右讀到的所有數值（欄基準判斷不出時供對照）
+        lines:
+          type: array
+          items:
+            type: string
+        boxes:
+          type: array
+          items:
+            $ref: "#/components/schemas/OcrBox"
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/LabelRuleCheck"
+        ocr_engine:
+          type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/Step"
+        truth:
+          $ref: "#/components/schemas/LabelTruthScore"
+        truth_error:
+          type: string
+          description: 影像帶有真值但格式不符時的原因
+    LabelQuantity:
+      type: object
+      required: [value, unit]
+      properties:
+        value:
+          type: string
+          description: 十進位字串
+        unit:
+          type: string
+    LabelFieldValues:
+      type: object
+      required: [field, values]
+      properties:
+        field:
+          type: string
+        values:
+          type: array
+          items:
+            $ref: "#/components/schemas/LabelQuantity"
+    OcrBox:
+      type: object
+      required: [text, x, y, w, h, score]
+      properties:
+        text:
+          type: string
+        x:
+          type: number
+          format: double
+        y:
+          type: number
+          format: double
+        w:
+          type: number
+          format: double
+        h:
+          type: number
+          format: double
+        score:
+          type: number
+          format: double
+    LabelTruthScore:
+      type: object
+      description: 影像沒有欄位真值時省略
+      required: [columns, correct, total, cells]
+      properties:
+        columns:
+          type: array
+          items:
+            type: string
+        correct:
+          type: integer
+          format: int32
+        total:
+          type: integer
+          format: int32
+        cells:
+          type: array
+          items:
+            $ref: "#/components/schemas/LabelTruthCell"
+    LabelTruthCell:
+      type: object
+      required: [field, column, expected, correct]
+      properties:
+        field:
+          type: string
+        column:
+          type: string
+          description: 真值的欄；表頭欄位為空字串
+        expected:
+          $ref: "#/components/schemas/LabelQuantity"
+        got:
+          $ref: "#/components/schemas/LabelQuantity"
+        correct:
+          type: boolean
     VlmImage:
       type: object
       required: [image, num_bytes, scale]
