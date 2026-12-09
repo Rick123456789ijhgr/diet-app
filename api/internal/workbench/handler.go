@@ -265,9 +265,12 @@ func (h *handler) PreprocessLabel(ctx context.Context, req api.PreprocessLabelRe
 	return api.PreprocessLabel200JSONResponse(out), nil
 }
 
-// ReadLabel 是營養標示讀取（模組二 Phase 5）；規格先行，實作在後續的 PR。
-func (h *handler) ReadLabel(context.Context, api.ReadLabelRequestObject) (api.ReadLabelResponseObject, error) {
-	return nil, errNotImplemented
+func (h *handler) ReadLabel(ctx context.Context, req api.ReadLabelRequestObject) (api.ReadLabelResponseObject, error) {
+	out, err := h.svc.ReadLabel(ctx, *req.Body)
+	if err != nil {
+		return nil, err
+	}
+	return api.ReadLabel200JSONResponse(out), nil
 }
 
 func (h *handler) PreprocessFood(ctx context.Context, req api.PreprocessFoodRequestObject) (api.PreprocessFoodResponseObject, error) {
