@@ -36,6 +36,15 @@ test('營養標示：四角誤差符合驗收，各檢視可顯示', async ({ pa
   }
 })
 
+test('標示讀取：合成營養標示讀出欄位並與真值比對', async ({ page }) => {
+  // 需要 OCR 引擎（預設 PaddleOCR，ai/.venv-paddle）；沒有時後端回 OCR_UNAVAILABLE
+  await page.goto('/m1/inspect/label_read')
+  await expect(page.getByRole('table', { name: '真值比對' })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('table', { name: '讀到的欄位' })).toBeVisible()
+  await page.getByRole('radio', { name: /OCR 文字框/ }).click()
+  await expect(page.getByAltText('OCR 文字框')).toBeVisible()
+})
+
 test('食物照片：切出與真值相同的菜數', async ({ page }) => {
   await page.goto('/m1/inspect/food')
   await expect(page.getByText('處理完成')).toBeVisible({ timeout: 30_000 })

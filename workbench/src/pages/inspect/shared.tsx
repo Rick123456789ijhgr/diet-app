@@ -7,6 +7,7 @@ import {
   ReceiptText,
   ScanSearch,
   SlidersHorizontal,
+  TableProperties,
   UtensilsCrossed,
   type LucideIcon,
 } from 'lucide-react'
@@ -24,7 +25,7 @@ import type { SceneId } from '@/lib/scenes'
 import { errorText } from '@/lib/text'
 
 /** 單張檢視的任務；也是網址最後一段（/m1/inspect/:task）。 */
-export type TaskId = 'quality' | 'barcode' | 'invoice' | 'label' | 'food'
+export type TaskId = 'quality' | 'barcode' | 'invoice' | 'label' | 'label_read' | 'food'
 
 /** 任務：名稱、圖示、合成來源用的場景、標題列下方的一句說明。 */
 export interface Task {
@@ -64,6 +65,13 @@ export const TASKS: Task[] = [
     icon: ReceiptText,
     scene: 'nutrition',
     description: '找出表格四角並拉正，再處理反光與對比。',
+  },
+  {
+    id: 'label_read',
+    name: '標示讀取',
+    icon: TableProperties,
+    scene: 'nutrition',
+    description: '前處理後以 OCR 讀出各欄數值，判斷每份／每 100 欄並做邏輯驗證。',
   },
   {
     id: 'food',
