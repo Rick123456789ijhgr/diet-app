@@ -541,6 +541,51 @@ type InvoiceQrResult struct {
 	Warnings []string      `json:"warnings"`
 }
 
+// LabelFieldValues defines model for LabelFieldValues.
+type LabelFieldValues struct {
+	Field  string          `json:"field"`
+	Values []LabelQuantity `json:"values"`
+}
+
+// LabelQuantity defines model for LabelQuantity.
+type LabelQuantity struct {
+	Unit string `json:"unit"`
+
+	// Value 十進位字串
+	Value string `json:"value"`
+}
+
+// LabelReadResult defines model for LabelReadResult.
+type LabelReadResult struct {
+	Boxes []OcrBox `json:"boxes"`
+
+	// Cells 已確定欄基準的格
+	Cells  []LabelReadingCell `json:"cells"`
+	Checks []LabelRuleCheck   `json:"checks"`
+
+	// Columns 判斷出的欄基準，由左到右；判斷不出時為空
+	Columns []string `json:"columns"`
+
+	// Fields 每個欄位由左到右讀到的所有數值（欄基準判斷不出時供對照）
+	Fields []LabelFieldValues `json:"fields"`
+
+	// Image 前處理後、交給 OCR 的影像；boxes 的座標在這張影像上
+	Image     ImageOutput `json:"image"`
+	Lines     []string    `json:"lines"`
+	OcrEngine string      `json:"ocr_engine"`
+
+	// Quad 原圖上的表格四角（左上起順時針）；找不到或未定位時為空
+	Quad  []Point `json:"quad"`
+	Steps []Step  `json:"steps"`
+
+	// Truth 影像沒有欄位真值時省略
+	Truth *LabelTruthScore `json:"truth,omitempty"`
+
+	// TruthError 影像帶有真值但格式不符時的原因
+	TruthError *string  `json:"truth_error,omitempty"`
+	Warnings   []string `json:"warnings"`
+}
+
 // LabelReadingCell defines model for LabelReadingCell.
 type LabelReadingCell struct {
 	// Basis per_serving／per_100g／per_100ml；表頭欄位為空字串
@@ -592,6 +637,24 @@ type LabelRuleCheck struct {
 	Detail string `json:"detail"`
 	Passed bool   `json:"passed"`
 	Rule   string `json:"rule"`
+}
+
+// LabelTruthCell defines model for LabelTruthCell.
+type LabelTruthCell struct {
+	// Column 真值的欄；表頭欄位為空字串
+	Column   string         `json:"column"`
+	Correct  bool           `json:"correct"`
+	Expected LabelQuantity  `json:"expected"`
+	Field    string         `json:"field"`
+	Got      *LabelQuantity `json:"got,omitempty"`
+}
+
+// LabelTruthScore 影像沒有欄位真值時省略
+type LabelTruthScore struct {
+	Cells   []LabelTruthCell `json:"cells"`
+	Columns []string         `json:"columns"`
+	Correct int32            `json:"correct"`
+	Total   int32            `json:"total"`
 }
 
 // LadderRequest defines model for LadderRequest.
@@ -651,6 +714,16 @@ type NutritionIssue struct {
 
 // NutritionIssueBasis defines model for NutritionIssue.Basis.
 type NutritionIssueBasis string
+
+// OcrBox defines model for OcrBox.
+type OcrBox struct {
+	H     float64 `json:"h"`
+	Score float64 `json:"score"`
+	Text  string  `json:"text"`
+	W     float64 `json:"w"`
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+}
 
 // Point defines model for Point.
 type Point struct {
@@ -1067,6 +1140,9 @@ type LocateInvoiceQrJSONRequestBody = LadderRequest
 // PreprocessLabelJSONRequestBody defines body for PreprocessLabel for application/json ContentType.
 type PreprocessLabelJSONRequestBody = ConfigRequest
 
+// ReadLabelJSONRequestBody defines body for ReadLabel for application/json ContentType.
+type ReadLabelJSONRequestBody = ConfigRequest
+
 // CheckQualityJSONRequestBody defines body for CheckQuality for application/json ContentType.
 type CheckQualityJSONRequestBody = ConfigRequest
 
@@ -1239,6 +1315,9 @@ type ServerInterface interface {
 	// PreprocessLabel 營養標示前處理（定位、校正、光斑、對比）
 	// (POST /workbench/v1/dev/label)
 	PreprocessLabel(w http.ResponseWriter, r *http.Request)
+	// ReadLabel 營養標示讀取（前處理 → OCR → 欄位解析 → 邏輯驗證；有真值時評分）
+	// (POST /workbench/v1/dev/label-read)
+	ReadLabel(w http.ResponseWriter, r *http.Request)
 	// CheckQuality 品質檢查（模糊、曝光、解析度）
 	// (POST /workbench/v1/dev/quality)
 	CheckQuality(w http.ResponseWriter, r *http.Request)
@@ -2151,6 +2230,20 @@ func (siw *ServerInterfaceWrapper) PreprocessLabel(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ReadLabel operation middleware
+func (siw *ServerInterfaceWrapper) ReadLabel(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReadLabel(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CheckQuality operation middleware
 func (siw *ServerInterfaceWrapper) CheckQuality(w http.ResponseWriter, r *http.Request) {
 
@@ -2335,6 +2428,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/workbench/v1/dev/barcode", wrapper.DecodeBarcode)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/workbench/v1/dev/invoice-qr", wrapper.LocateInvoiceQr)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/workbench/v1/dev/label", wrapper.PreprocessLabel)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/workbench/v1/dev/label-read", wrapper.ReadLabel)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/workbench/v1/dev/food", wrapper.PreprocessFood)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/workbench/v1/dev/sweeps", wrapper.RunSweep)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/workbench/v1/dev/batches", wrapper.RunBatch)
@@ -4861,6 +4955,84 @@ func (response PreprocessLabel503JSONResponse) VisitPreprocessLabelResponse(w ht
 	return err
 }
 
+type ReadLabelRequestObject struct {
+	Body *ReadLabelJSONRequestBody
+}
+
+type ReadLabelResponseObject interface {
+	VisitReadLabelResponse(w http.ResponseWriter) error
+}
+
+type ReadLabel200JSONResponse LabelReadResult
+
+func (response ReadLabel200JSONResponse) VisitReadLabelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadLabel400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ReadLabel400JSONResponse) VisitReadLabelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadLabel404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ReadLabel404JSONResponse) VisitReadLabelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadLabel409JSONResponse Error
+
+func (response ReadLabel409JSONResponse) VisitReadLabelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadLabel503JSONResponse struct{ UnavailableJSONResponse }
+
+func (response ReadLabel503JSONResponse) VisitReadLabelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CheckQualityRequestObject struct {
 	Body *CheckQualityJSONRequestBody
 }
@@ -5154,6 +5326,9 @@ type StrictServerInterface interface {
 	// PreprocessLabel 營養標示前處理（定位、校正、光斑、對比）
 	// (POST /workbench/v1/dev/label)
 	PreprocessLabel(ctx context.Context, request PreprocessLabelRequestObject) (PreprocessLabelResponseObject, error)
+	// ReadLabel 營養標示讀取（前處理 → OCR → 欄位解析 → 邏輯驗證；有真值時評分）
+	// (POST /workbench/v1/dev/label-read)
+	ReadLabel(ctx context.Context, request ReadLabelRequestObject) (ReadLabelResponseObject, error)
 	// CheckQuality 品質檢查（模糊、曝光、解析度）
 	// (POST /workbench/v1/dev/quality)
 	CheckQuality(ctx context.Context, request CheckQualityRequestObject) (CheckQualityResponseObject, error)
@@ -6160,6 +6335,37 @@ func (sh *strictHandler) PreprocessLabel(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PreprocessLabelResponseObject); ok {
 		if err := validResponse.VisitPreprocessLabelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReadLabel operation middleware
+func (sh *strictHandler) ReadLabel(w http.ResponseWriter, r *http.Request) {
+	var request ReadLabelRequestObject
+
+	var body ReadLabelJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReadLabel(ctx, request.(ReadLabelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReadLabel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReadLabelResponseObject); ok {
+		if err := validResponse.VisitReadLabelResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

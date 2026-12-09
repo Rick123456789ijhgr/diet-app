@@ -38,6 +38,7 @@ const (
 	WorkbenchService_ApplyImageNames_FullMethodName     = "/dietai.v1.WorkbenchService/ApplyImageNames"
 	WorkbenchService_UndoImageNames_FullMethodName      = "/dietai.v1.WorkbenchService/UndoImageNames"
 	WorkbenchService_ListFolders_FullMethodName         = "/dietai.v1.WorkbenchService/ListFolders"
+	WorkbenchService_ReadLabel_FullMethodName           = "/dietai.v1.WorkbenchService/ReadLabel"
 )
 
 // WorkbenchServiceClient is the client API for WorkbenchService service.
@@ -81,6 +82,9 @@ type WorkbenchServiceClient interface {
 	UndoImageNames(ctx context.Context, in *UndoImageNamesRequest, opts ...grpc.CallOption) (*UndoImageNamesResponse, error)
 	// 資料夾瀏覽：列出子資料夾與影像張數（給工作台的「瀏覽…」彈窗）
 	ListFolders(ctx context.Context, in *ListFoldersRequest, opts ...grpc.CallOption) (*ListFoldersResponse, error)
+	// 營養標示讀取（模組二 Phase 5）：與 LabelService.ParseLabel 同一個流程（read_label），
+	// 暫存影像帶有欄位真值時另以 evaluation.label.score_fields 評分
+	ReadLabel(ctx context.Context, in *ReadLabelRequest, opts ...grpc.CallOption) (*ReadLabelResponse, error)
 }
 
 type workbenchServiceClient struct {
@@ -308,6 +312,16 @@ func (c *workbenchServiceClient) ListFolders(ctx context.Context, in *ListFolder
 	return out, nil
 }
 
+func (c *workbenchServiceClient) ReadLabel(ctx context.Context, in *ReadLabelRequest, opts ...grpc.CallOption) (*ReadLabelResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadLabelResponse)
+	err := c.cc.Invoke(ctx, WorkbenchService_ReadLabel_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // WorkbenchServiceServer is the server API for WorkbenchService service.
 // All implementations must embed UnimplementedWorkbenchServiceServer
 // for forward compatibility.
@@ -349,6 +363,9 @@ type WorkbenchServiceServer interface {
 	UndoImageNames(context.Context, *UndoImageNamesRequest) (*UndoImageNamesResponse, error)
 	// 資料夾瀏覽：列出子資料夾與影像張數（給工作台的「瀏覽…」彈窗）
 	ListFolders(context.Context, *ListFoldersRequest) (*ListFoldersResponse, error)
+	// 營養標示讀取（模組二 Phase 5）：與 LabelService.ParseLabel 同一個流程（read_label），
+	// 暫存影像帶有欄位真值時另以 evaluation.label.score_fields 評分
+	ReadLabel(context.Context, *ReadLabelRequest) (*ReadLabelResponse, error)
 	mustEmbedUnimplementedWorkbenchServiceServer()
 }
 
@@ -415,6 +432,9 @@ func (UnimplementedWorkbenchServiceServer) UndoImageNames(context.Context, *Undo
 }
 func (UnimplementedWorkbenchServiceServer) ListFolders(context.Context, *ListFoldersRequest) (*ListFoldersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListFolders not implemented")
+}
+func (UnimplementedWorkbenchServiceServer) ReadLabel(context.Context, *ReadLabelRequest) (*ReadLabelResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadLabel not implemented")
 }
 func (UnimplementedWorkbenchServiceServer) mustEmbedUnimplementedWorkbenchServiceServer() {}
 func (UnimplementedWorkbenchServiceServer) testEmbeddedByValue()                          {}
@@ -758,6 +778,24 @@ func _WorkbenchService_ListFolders_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WorkbenchService_ReadLabel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadLabelRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkbenchServiceServer).ReadLabel(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkbenchService_ReadLabel_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkbenchServiceServer).ReadLabel(ctx, req.(*ReadLabelRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // WorkbenchService_ServiceDesc is the grpc.ServiceDesc for WorkbenchService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -828,6 +866,10 @@ var WorkbenchService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListFolders",
 			Handler:    _WorkbenchService_ListFolders_Handler,
+		},
+		{
+			MethodName: "ReadLabel",
+			Handler:    _WorkbenchService_ReadLabel_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

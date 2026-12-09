@@ -2077,11 +2077,268 @@ func (x *ListFoldersResponse) GetJson() string {
 	return ""
 }
 
+type ReadLabelRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ImageId       string                 `protobuf:"bytes,1,opt,name=image_id,json=imageId,proto3" json:"image_id,omitempty"`
+	ConfigJson    string                 `protobuf:"bytes,2,opt,name=config_json,json=configJson,proto3" json:"config_json,omitempty"` // LabelReadConfig；巢狀的 preprocess 為 LabelConfig
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadLabelRequest) Reset() {
+	*x = ReadLabelRequest{}
+	mi := &file_dietai_v1_workbench_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadLabelRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadLabelRequest) ProtoMessage() {}
+
+func (x *ReadLabelRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dietai_v1_workbench_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadLabelRequest.ProtoReflect.Descriptor instead.
+func (*ReadLabelRequest) Descriptor() ([]byte, []int) {
+	return file_dietai_v1_workbench_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *ReadLabelRequest) GetImageId() string {
+	if x != nil {
+		return x.ImageId
+	}
+	return ""
+}
+
+func (x *ReadLabelRequest) GetConfigJson() string {
+	if x != nil {
+		return x.ConfigJson
+	}
+	return ""
+}
+
+// 真值的一格與讀到的值；判定與 E2 相同（evaluation.label.score_fields）
+type LabelTruthCell struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Field         string                 `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"`
+	Column        string                 `protobuf:"bytes,2,opt,name=column,proto3" json:"column,omitempty"` // 真值的欄（例如 per_serving／per_100g）；表頭欄位為空
+	Expected      *LabelQuantity         `protobuf:"bytes,3,opt,name=expected,proto3" json:"expected,omitempty"`
+	Got           *LabelQuantity         `protobuf:"bytes,4,opt,name=got,proto3" json:"got,omitempty"` // 沒讀到時不設定
+	Correct       bool                   `protobuf:"varint,5,opt,name=correct,proto3" json:"correct,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LabelTruthCell) Reset() {
+	*x = LabelTruthCell{}
+	mi := &file_dietai_v1_workbench_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LabelTruthCell) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LabelTruthCell) ProtoMessage() {}
+
+func (x *LabelTruthCell) ProtoReflect() protoreflect.Message {
+	mi := &file_dietai_v1_workbench_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LabelTruthCell.ProtoReflect.Descriptor instead.
+func (*LabelTruthCell) Descriptor() ([]byte, []int) {
+	return file_dietai_v1_workbench_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *LabelTruthCell) GetField() string {
+	if x != nil {
+		return x.Field
+	}
+	return ""
+}
+
+func (x *LabelTruthCell) GetColumn() string {
+	if x != nil {
+		return x.Column
+	}
+	return ""
+}
+
+func (x *LabelTruthCell) GetExpected() *LabelQuantity {
+	if x != nil {
+		return x.Expected
+	}
+	return nil
+}
+
+func (x *LabelTruthCell) GetGot() *LabelQuantity {
+	if x != nil {
+		return x.Got
+	}
+	return nil
+}
+
+func (x *LabelTruthCell) GetCorrect() bool {
+	if x != nil {
+		return x.Correct
+	}
+	return false
+}
+
+type LabelTruthScore struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Columns       []string               `protobuf:"bytes,1,rep,name=columns,proto3" json:"columns,omitempty"` // 真值的欄，由左到右
+	Correct       int32                  `protobuf:"varint,2,opt,name=correct,proto3" json:"correct,omitempty"`
+	Total         int32                  `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
+	Cells         []*LabelTruthCell      `protobuf:"bytes,4,rep,name=cells,proto3" json:"cells,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LabelTruthScore) Reset() {
+	*x = LabelTruthScore{}
+	mi := &file_dietai_v1_workbench_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LabelTruthScore) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LabelTruthScore) ProtoMessage() {}
+
+func (x *LabelTruthScore) ProtoReflect() protoreflect.Message {
+	mi := &file_dietai_v1_workbench_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LabelTruthScore.ProtoReflect.Descriptor instead.
+func (*LabelTruthScore) Descriptor() ([]byte, []int) {
+	return file_dietai_v1_workbench_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *LabelTruthScore) GetColumns() []string {
+	if x != nil {
+		return x.Columns
+	}
+	return nil
+}
+
+func (x *LabelTruthScore) GetCorrect() int32 {
+	if x != nil {
+		return x.Correct
+	}
+	return 0
+}
+
+func (x *LabelTruthScore) GetTotal() int32 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *LabelTruthScore) GetCells() []*LabelTruthCell {
+	if x != nil {
+		return x.Cells
+	}
+	return nil
+}
+
+type ReadLabelResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Reading       *ParseLabelResponse    `protobuf:"bytes,1,opt,name=reading,proto3" json:"reading,omitempty"`
+	Truth         *LabelTruthScore       `protobuf:"bytes,2,opt,name=truth,proto3" json:"truth,omitempty"`                             // 影像沒有欄位真值時不設定
+	TruthError    string                 `protobuf:"bytes,3,opt,name=truth_error,json=truthError,proto3" json:"truth_error,omitempty"` // 影像帶有真值但格式不符時的原因（不影響讀取結果）
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadLabelResponse) Reset() {
+	*x = ReadLabelResponse{}
+	mi := &file_dietai_v1_workbench_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadLabelResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadLabelResponse) ProtoMessage() {}
+
+func (x *ReadLabelResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dietai_v1_workbench_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadLabelResponse.ProtoReflect.Descriptor instead.
+func (*ReadLabelResponse) Descriptor() ([]byte, []int) {
+	return file_dietai_v1_workbench_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *ReadLabelResponse) GetReading() *ParseLabelResponse {
+	if x != nil {
+		return x.Reading
+	}
+	return nil
+}
+
+func (x *ReadLabelResponse) GetTruth() *LabelTruthScore {
+	if x != nil {
+		return x.Truth
+	}
+	return nil
+}
+
+func (x *ReadLabelResponse) GetTruthError() string {
+	if x != nil {
+		return x.TruthError
+	}
+	return ""
+}
+
 var File_dietai_v1_workbench_proto protoreflect.FileDescriptor
 
 const file_dietai_v1_workbench_proto_rawDesc = "" +
 	"\n" +
-	"\x19dietai/v1/workbench.proto\x12\tdietai.v1\"\x94\x01\n" +
+	"\x19dietai/v1/workbench.proto\x12\tdietai.v1\x1a\x15dietai/v1/label.proto\"\x94\x01\n" +
 	"\bImageRef\x12\x19\n" +
 	"\bimage_id\x18\x01 \x01(\tR\aimageId\x12\x14\n" +
 	"\x05width\x18\x02 \x01(\x05R\x05width\x12\x16\n" +
@@ -2202,7 +2459,27 @@ const file_dietai_v1_workbench_proto_rawDesc = "" +
 	"\x12ListFoldersRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\")\n" +
 	"\x13ListFoldersResponse\x12\x12\n" +
-	"\x04json\x18\x01 \x01(\tR\x04json2\x92\f\n" +
+	"\x04json\x18\x01 \x01(\tR\x04json\"N\n" +
+	"\x10ReadLabelRequest\x12\x19\n" +
+	"\bimage_id\x18\x01 \x01(\tR\aimageId\x12\x1f\n" +
+	"\vconfig_json\x18\x02 \x01(\tR\n" +
+	"configJson\"\xba\x01\n" +
+	"\x0eLabelTruthCell\x12\x14\n" +
+	"\x05field\x18\x01 \x01(\tR\x05field\x12\x16\n" +
+	"\x06column\x18\x02 \x01(\tR\x06column\x124\n" +
+	"\bexpected\x18\x03 \x01(\v2\x18.dietai.v1.LabelQuantityR\bexpected\x12*\n" +
+	"\x03got\x18\x04 \x01(\v2\x18.dietai.v1.LabelQuantityR\x03got\x12\x18\n" +
+	"\acorrect\x18\x05 \x01(\bR\acorrect\"\x8c\x01\n" +
+	"\x0fLabelTruthScore\x12\x18\n" +
+	"\acolumns\x18\x01 \x03(\tR\acolumns\x12\x18\n" +
+	"\acorrect\x18\x02 \x01(\x05R\acorrect\x12\x14\n" +
+	"\x05total\x18\x03 \x01(\x05R\x05total\x12/\n" +
+	"\x05cells\x18\x04 \x03(\v2\x19.dietai.v1.LabelTruthCellR\x05cells\"\x9f\x01\n" +
+	"\x11ReadLabelResponse\x127\n" +
+	"\areading\x18\x01 \x01(\v2\x1d.dietai.v1.ParseLabelResponseR\areading\x120\n" +
+	"\x05truth\x18\x02 \x01(\v2\x1a.dietai.v1.LabelTruthScoreR\x05truth\x12\x1f\n" +
+	"\vtruth_error\x18\x03 \x01(\tR\n" +
+	"truthError2\xda\f\n" +
 	"\x10WorkbenchService\x12[\n" +
 	"\x10GetConfigSchemas\x12\".dietai.v1.GetConfigSchemasRequest\x1a#.dietai.v1.GetConfigSchemasResponse\x12C\n" +
 	"\bPutImage\x12\x1a.dietai.v1.PutImageRequest\x1a\x1b.dietai.v1.PutImageResponse\x12I\n" +
@@ -2226,7 +2503,8 @@ const file_dietai_v1_workbench_proto_rawDesc = "" +
 	"\x11PreviewImageNames\x12#.dietai.v1.PreviewImageNamesRequest\x1a$.dietai.v1.PreviewImageNamesResponse\x12X\n" +
 	"\x0fApplyImageNames\x12!.dietai.v1.ApplyImageNamesRequest\x1a\".dietai.v1.ApplyImageNamesResponse\x12U\n" +
 	"\x0eUndoImageNames\x12 .dietai.v1.UndoImageNamesRequest\x1a!.dietai.v1.UndoImageNamesResponse\x12L\n" +
-	"\vListFolders\x12\x1d.dietai.v1.ListFoldersRequest\x1a\x1e.dietai.v1.ListFoldersResponseB?Z=github.com/your-org/diet-app/api/gen/proto/dietai/v1;dietaiv1b\x06proto3"
+	"\vListFolders\x12\x1d.dietai.v1.ListFoldersRequest\x1a\x1e.dietai.v1.ListFoldersResponse\x12F\n" +
+	"\tReadLabel\x12\x1b.dietai.v1.ReadLabelRequest\x1a\x1c.dietai.v1.ReadLabelResponseB?Z=github.com/your-org/diet-app/api/gen/proto/dietai/v1;dietaiv1b\x06proto3"
 
 var (
 	file_dietai_v1_workbench_proto_rawDescOnce sync.Once
@@ -2240,7 +2518,7 @@ func file_dietai_v1_workbench_proto_rawDescGZIP() []byte {
 	return file_dietai_v1_workbench_proto_rawDescData
 }
 
-var file_dietai_v1_workbench_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
+var file_dietai_v1_workbench_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
 var file_dietai_v1_workbench_proto_goTypes = []any{
 	(*ImageRef)(nil),                    // 0: dietai.v1.ImageRef
 	(*GetConfigSchemasRequest)(nil),     // 1: dietai.v1.GetConfigSchemasRequest
@@ -2282,6 +2560,12 @@ var file_dietai_v1_workbench_proto_goTypes = []any{
 	(*UndoImageNamesResponse)(nil),      // 37: dietai.v1.UndoImageNamesResponse
 	(*ListFoldersRequest)(nil),          // 38: dietai.v1.ListFoldersRequest
 	(*ListFoldersResponse)(nil),         // 39: dietai.v1.ListFoldersResponse
+	(*ReadLabelRequest)(nil),            // 40: dietai.v1.ReadLabelRequest
+	(*LabelTruthCell)(nil),              // 41: dietai.v1.LabelTruthCell
+	(*LabelTruthScore)(nil),             // 42: dietai.v1.LabelTruthScore
+	(*ReadLabelResponse)(nil),           // 43: dietai.v1.ReadLabelResponse
+	(*LabelQuantity)(nil),               // 44: dietai.v1.LabelQuantity
+	(*ParseLabelResponse)(nil),          // 45: dietai.v1.ParseLabelResponse
 }
 var file_dietai_v1_workbench_proto_depIdxs = []int32{
 	0,  // 0: dietai.v1.PutImageResponse.image:type_name -> dietai.v1.ImageRef
@@ -2290,49 +2574,56 @@ var file_dietai_v1_workbench_proto_depIdxs = []int32{
 	0,  // 3: dietai.v1.RenderViewResponse.image:type_name -> dietai.v1.ImageRef
 	31, // 4: dietai.v1.PreviewImageNamesRequest.options:type_name -> dietai.v1.ImageNamingOptions
 	31, // 5: dietai.v1.ApplyImageNamesRequest.options:type_name -> dietai.v1.ImageNamingOptions
-	1,  // 6: dietai.v1.WorkbenchService.GetConfigSchemas:input_type -> dietai.v1.GetConfigSchemasRequest
-	3,  // 7: dietai.v1.WorkbenchService.PutImage:input_type -> dietai.v1.PutImageRequest
-	5,  // 8: dietai.v1.WorkbenchService.Synthesize:input_type -> dietai.v1.SynthesizeRequest
-	7,  // 9: dietai.v1.WorkbenchService.Degrade:input_type -> dietai.v1.DegradeRequest
-	9,  // 10: dietai.v1.WorkbenchService.RenderView:input_type -> dietai.v1.RenderViewRequest
-	11, // 11: dietai.v1.WorkbenchService.GetArtifact:input_type -> dietai.v1.GetArtifactRequest
-	13, // 12: dietai.v1.WorkbenchService.Sweep:input_type -> dietai.v1.SweepRequest
-	15, // 13: dietai.v1.WorkbenchService.RunBatch:input_type -> dietai.v1.RunBatchRequest
-	17, // 14: dietai.v1.WorkbenchService.ListE1Runs:input_type -> dietai.v1.ListE1RunsRequest
-	19, // 15: dietai.v1.WorkbenchService.GetE1Run:input_type -> dietai.v1.GetE1RunRequest
-	21, // 16: dietai.v1.WorkbenchService.StartE1Run:input_type -> dietai.v1.StartE1RunRequest
-	23, // 17: dietai.v1.WorkbenchService.ListBestFlowPresets:input_type -> dietai.v1.ListBestFlowPresetsRequest
-	25, // 18: dietai.v1.WorkbenchService.StartBestFlowRun:input_type -> dietai.v1.StartBestFlowRunRequest
-	27, // 19: dietai.v1.WorkbenchService.GetBestFlowRun:input_type -> dietai.v1.GetBestFlowRunRequest
-	29, // 20: dietai.v1.WorkbenchService.SetBestFlowTruth:input_type -> dietai.v1.SetBestFlowTruthRequest
-	32, // 21: dietai.v1.WorkbenchService.PreviewImageNames:input_type -> dietai.v1.PreviewImageNamesRequest
-	34, // 22: dietai.v1.WorkbenchService.ApplyImageNames:input_type -> dietai.v1.ApplyImageNamesRequest
-	36, // 23: dietai.v1.WorkbenchService.UndoImageNames:input_type -> dietai.v1.UndoImageNamesRequest
-	38, // 24: dietai.v1.WorkbenchService.ListFolders:input_type -> dietai.v1.ListFoldersRequest
-	2,  // 25: dietai.v1.WorkbenchService.GetConfigSchemas:output_type -> dietai.v1.GetConfigSchemasResponse
-	4,  // 26: dietai.v1.WorkbenchService.PutImage:output_type -> dietai.v1.PutImageResponse
-	6,  // 27: dietai.v1.WorkbenchService.Synthesize:output_type -> dietai.v1.SynthesizeResponse
-	8,  // 28: dietai.v1.WorkbenchService.Degrade:output_type -> dietai.v1.DegradeResponse
-	10, // 29: dietai.v1.WorkbenchService.RenderView:output_type -> dietai.v1.RenderViewResponse
-	12, // 30: dietai.v1.WorkbenchService.GetArtifact:output_type -> dietai.v1.GetArtifactResponse
-	14, // 31: dietai.v1.WorkbenchService.Sweep:output_type -> dietai.v1.SweepResponse
-	16, // 32: dietai.v1.WorkbenchService.RunBatch:output_type -> dietai.v1.RunBatchResponse
-	18, // 33: dietai.v1.WorkbenchService.ListE1Runs:output_type -> dietai.v1.ListE1RunsResponse
-	20, // 34: dietai.v1.WorkbenchService.GetE1Run:output_type -> dietai.v1.GetE1RunResponse
-	22, // 35: dietai.v1.WorkbenchService.StartE1Run:output_type -> dietai.v1.StartE1RunResponse
-	24, // 36: dietai.v1.WorkbenchService.ListBestFlowPresets:output_type -> dietai.v1.ListBestFlowPresetsResponse
-	26, // 37: dietai.v1.WorkbenchService.StartBestFlowRun:output_type -> dietai.v1.StartBestFlowRunResponse
-	28, // 38: dietai.v1.WorkbenchService.GetBestFlowRun:output_type -> dietai.v1.GetBestFlowRunResponse
-	30, // 39: dietai.v1.WorkbenchService.SetBestFlowTruth:output_type -> dietai.v1.SetBestFlowTruthResponse
-	33, // 40: dietai.v1.WorkbenchService.PreviewImageNames:output_type -> dietai.v1.PreviewImageNamesResponse
-	35, // 41: dietai.v1.WorkbenchService.ApplyImageNames:output_type -> dietai.v1.ApplyImageNamesResponse
-	37, // 42: dietai.v1.WorkbenchService.UndoImageNames:output_type -> dietai.v1.UndoImageNamesResponse
-	39, // 43: dietai.v1.WorkbenchService.ListFolders:output_type -> dietai.v1.ListFoldersResponse
-	25, // [25:44] is the sub-list for method output_type
-	6,  // [6:25] is the sub-list for method input_type
-	6,  // [6:6] is the sub-list for extension type_name
-	6,  // [6:6] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	44, // 6: dietai.v1.LabelTruthCell.expected:type_name -> dietai.v1.LabelQuantity
+	44, // 7: dietai.v1.LabelTruthCell.got:type_name -> dietai.v1.LabelQuantity
+	41, // 8: dietai.v1.LabelTruthScore.cells:type_name -> dietai.v1.LabelTruthCell
+	45, // 9: dietai.v1.ReadLabelResponse.reading:type_name -> dietai.v1.ParseLabelResponse
+	42, // 10: dietai.v1.ReadLabelResponse.truth:type_name -> dietai.v1.LabelTruthScore
+	1,  // 11: dietai.v1.WorkbenchService.GetConfigSchemas:input_type -> dietai.v1.GetConfigSchemasRequest
+	3,  // 12: dietai.v1.WorkbenchService.PutImage:input_type -> dietai.v1.PutImageRequest
+	5,  // 13: dietai.v1.WorkbenchService.Synthesize:input_type -> dietai.v1.SynthesizeRequest
+	7,  // 14: dietai.v1.WorkbenchService.Degrade:input_type -> dietai.v1.DegradeRequest
+	9,  // 15: dietai.v1.WorkbenchService.RenderView:input_type -> dietai.v1.RenderViewRequest
+	11, // 16: dietai.v1.WorkbenchService.GetArtifact:input_type -> dietai.v1.GetArtifactRequest
+	13, // 17: dietai.v1.WorkbenchService.Sweep:input_type -> dietai.v1.SweepRequest
+	15, // 18: dietai.v1.WorkbenchService.RunBatch:input_type -> dietai.v1.RunBatchRequest
+	17, // 19: dietai.v1.WorkbenchService.ListE1Runs:input_type -> dietai.v1.ListE1RunsRequest
+	19, // 20: dietai.v1.WorkbenchService.GetE1Run:input_type -> dietai.v1.GetE1RunRequest
+	21, // 21: dietai.v1.WorkbenchService.StartE1Run:input_type -> dietai.v1.StartE1RunRequest
+	23, // 22: dietai.v1.WorkbenchService.ListBestFlowPresets:input_type -> dietai.v1.ListBestFlowPresetsRequest
+	25, // 23: dietai.v1.WorkbenchService.StartBestFlowRun:input_type -> dietai.v1.StartBestFlowRunRequest
+	27, // 24: dietai.v1.WorkbenchService.GetBestFlowRun:input_type -> dietai.v1.GetBestFlowRunRequest
+	29, // 25: dietai.v1.WorkbenchService.SetBestFlowTruth:input_type -> dietai.v1.SetBestFlowTruthRequest
+	32, // 26: dietai.v1.WorkbenchService.PreviewImageNames:input_type -> dietai.v1.PreviewImageNamesRequest
+	34, // 27: dietai.v1.WorkbenchService.ApplyImageNames:input_type -> dietai.v1.ApplyImageNamesRequest
+	36, // 28: dietai.v1.WorkbenchService.UndoImageNames:input_type -> dietai.v1.UndoImageNamesRequest
+	38, // 29: dietai.v1.WorkbenchService.ListFolders:input_type -> dietai.v1.ListFoldersRequest
+	40, // 30: dietai.v1.WorkbenchService.ReadLabel:input_type -> dietai.v1.ReadLabelRequest
+	2,  // 31: dietai.v1.WorkbenchService.GetConfigSchemas:output_type -> dietai.v1.GetConfigSchemasResponse
+	4,  // 32: dietai.v1.WorkbenchService.PutImage:output_type -> dietai.v1.PutImageResponse
+	6,  // 33: dietai.v1.WorkbenchService.Synthesize:output_type -> dietai.v1.SynthesizeResponse
+	8,  // 34: dietai.v1.WorkbenchService.Degrade:output_type -> dietai.v1.DegradeResponse
+	10, // 35: dietai.v1.WorkbenchService.RenderView:output_type -> dietai.v1.RenderViewResponse
+	12, // 36: dietai.v1.WorkbenchService.GetArtifact:output_type -> dietai.v1.GetArtifactResponse
+	14, // 37: dietai.v1.WorkbenchService.Sweep:output_type -> dietai.v1.SweepResponse
+	16, // 38: dietai.v1.WorkbenchService.RunBatch:output_type -> dietai.v1.RunBatchResponse
+	18, // 39: dietai.v1.WorkbenchService.ListE1Runs:output_type -> dietai.v1.ListE1RunsResponse
+	20, // 40: dietai.v1.WorkbenchService.GetE1Run:output_type -> dietai.v1.GetE1RunResponse
+	22, // 41: dietai.v1.WorkbenchService.StartE1Run:output_type -> dietai.v1.StartE1RunResponse
+	24, // 42: dietai.v1.WorkbenchService.ListBestFlowPresets:output_type -> dietai.v1.ListBestFlowPresetsResponse
+	26, // 43: dietai.v1.WorkbenchService.StartBestFlowRun:output_type -> dietai.v1.StartBestFlowRunResponse
+	28, // 44: dietai.v1.WorkbenchService.GetBestFlowRun:output_type -> dietai.v1.GetBestFlowRunResponse
+	30, // 45: dietai.v1.WorkbenchService.SetBestFlowTruth:output_type -> dietai.v1.SetBestFlowTruthResponse
+	33, // 46: dietai.v1.WorkbenchService.PreviewImageNames:output_type -> dietai.v1.PreviewImageNamesResponse
+	35, // 47: dietai.v1.WorkbenchService.ApplyImageNames:output_type -> dietai.v1.ApplyImageNamesResponse
+	37, // 48: dietai.v1.WorkbenchService.UndoImageNames:output_type -> dietai.v1.UndoImageNamesResponse
+	39, // 49: dietai.v1.WorkbenchService.ListFolders:output_type -> dietai.v1.ListFoldersResponse
+	43, // 50: dietai.v1.WorkbenchService.ReadLabel:output_type -> dietai.v1.ReadLabelResponse
+	31, // [31:51] is the sub-list for method output_type
+	11, // [11:31] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_dietai_v1_workbench_proto_init() }
@@ -2340,13 +2631,14 @@ func file_dietai_v1_workbench_proto_init() {
 	if File_dietai_v1_workbench_proto != nil {
 		return
 	}
+	file_dietai_v1_label_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dietai_v1_workbench_proto_rawDesc), len(file_dietai_v1_workbench_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   40,
+			NumMessages:   44,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

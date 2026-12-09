@@ -364,6 +364,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workbench/v1/dev/label-read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 營養標示讀取（前處理 → OCR → 欄位解析 → 邏輯驗證；有真值時評分）
+         * @description 與冷啟動上傳使用的 LabelService.ParseLabel 同一個流程；config 為 LabelReadConfig。
+         *     暫存影像帶有欄位真值（合成營養標示）時，另以 E2 的判定方式（evaluation.label.score_fields）評分。
+         */
+        post: operations["readLabel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workbench/v1/dev/food": {
         parameters: {
             query?: never;
@@ -830,6 +851,66 @@ export interface components {
             glare_ratio: number;
             warnings: string[];
             steps: components["schemas"]["Step"][];
+        };
+        LabelReadResult: {
+            /** @description 前處理後、交給 OCR 的影像；boxes 的座標在這張影像上 */
+            image: components["schemas"]["ImageOutput"];
+            /** @description 原圖上的表格四角（左上起順時針）；找不到或未定位時為空 */
+            quad: components["schemas"]["Point"][];
+            /** @description 判斷出的欄基準，由左到右；判斷不出時為空 */
+            columns: string[];
+            /** @description 已確定欄基準的格 */
+            cells: components["schemas"]["LabelReadingCell"][];
+            /** @description 每個欄位由左到右讀到的所有數值（欄基準判斷不出時供對照） */
+            fields: components["schemas"]["LabelFieldValues"][];
+            lines: string[];
+            boxes: components["schemas"]["OcrBox"][];
+            checks: components["schemas"]["LabelRuleCheck"][];
+            ocr_engine: string;
+            warnings: string[];
+            steps: components["schemas"]["Step"][];
+            truth?: components["schemas"]["LabelTruthScore"];
+            /** @description 影像帶有真值但格式不符時的原因 */
+            truth_error?: string;
+        };
+        LabelQuantity: {
+            /** @description 十進位字串 */
+            value: string;
+            unit: string;
+        };
+        LabelFieldValues: {
+            field: string;
+            values: components["schemas"]["LabelQuantity"][];
+        };
+        OcrBox: {
+            text: string;
+            /** Format: double */
+            x: number;
+            /** Format: double */
+            y: number;
+            /** Format: double */
+            w: number;
+            /** Format: double */
+            h: number;
+            /** Format: double */
+            score: number;
+        };
+        /** @description 影像沒有欄位真值時省略 */
+        LabelTruthScore: {
+            columns: string[];
+            /** Format: int32 */
+            correct: number;
+            /** Format: int32 */
+            total: number;
+            cells: components["schemas"]["LabelTruthCell"][];
+        };
+        LabelTruthCell: {
+            field: string;
+            /** @description 真值的欄；表頭欄位為空字串 */
+            column: string;
+            expected: components["schemas"]["LabelQuantity"];
+            got?: components["schemas"]["LabelQuantity"];
+            correct: boolean;
         };
         VlmImage: {
             image: components["schemas"]["ImageOutput"];
@@ -1874,6 +1955,42 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    readLabel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigRequest"];
+            };
+        };
+        responses: {
+            /** @description 讀取結果（只是候選值）與真值比對 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelReadResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            /** @description OCR 引擎無法使用（OCR_UNAVAILABLE，例如沒有安裝 PaddleOCR 環境） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             503: components["responses"]["Unavailable"];
         };
     };

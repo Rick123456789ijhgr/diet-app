@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package dietai.v1;
 
+import "dietai/v1/label.proto";
+
 option go_package = "github.com/your-org/diet-app/api/gen/proto/dietai/v1;dietaiv1";
 
 // 開發工作台的輔助服務（Go → Python），只在開發模式（WORKBENCH_DEV_TOOLS=1）註冊。
@@ -41,6 +43,9 @@ service WorkbenchService {
   rpc UndoImageNames(UndoImageNamesRequest) returns (UndoImageNamesResponse);
   // 資料夾瀏覽：列出子資料夾與影像張數（給工作台的「瀏覽…」彈窗）
   rpc ListFolders(ListFoldersRequest) returns (ListFoldersResponse);
+  // 營養標示讀取（模組二 Phase 5）：與 LabelService.ParseLabel 同一個流程（read_label），
+  // 暫存影像帶有欄位真值時另以 evaluation.label.score_fields 評分
+  rpc ReadLabel(ReadLabelRequest) returns (ReadLabelResponse);
 }
 
 // 暫存影像。image_id 與診斷影像的 ID 共用同一個空間，皆可由 GetArtifact 取得
@@ -250,4 +255,31 @@ message ListFoldersRequest {
 // json：{path, parent, folders: [{name, path, images, locked}], images, truncated}
 message ListFoldersResponse {
   string json = 1;
+}
+
+message ReadLabelRequest {
+  string image_id = 1;
+  string config_json = 2; // LabelReadConfig；巢狀的 preprocess 為 LabelConfig
+}
+
+// 真值的一格與讀到的值；判定與 E2 相同（evaluation.label.score_fields）
+message LabelTruthCell {
+  string field = 1;
+  string column = 2; // 真值的欄（例如 per_serving／per_100g）；表頭欄位為空
+  LabelQuantity expected = 3;
+  LabelQuantity got = 4; // 沒讀到時不設定
+  bool correct = 5;
+}
+
+message LabelTruthScore {
+  repeated string columns = 1; // 真值的欄，由左到右
+  int32 correct = 2;
+  int32 total = 3;
+  repeated LabelTruthCell cells = 4;
+}
+
+message ReadLabelResponse {
+  ParseLabelResponse reading = 1;
+  LabelTruthScore truth = 2; // 影像沒有欄位真值時不設定
+  string truth_error = 3; // 影像帶有真值但格式不符時的原因（不影響讀取結果）
 }
