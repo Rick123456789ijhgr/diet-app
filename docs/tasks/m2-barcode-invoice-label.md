@@ -1,6 +1,6 @@
 # 任務書：模組二「條碼、發票、營養標示」實作
 
-> 狀態：Phase 0（#68）、Phase 1（#69）已完成；Phase 2 進行中（`feat/m2-parse-label-prefill`，2026-11-24）
+> 狀態：Phase 0（#68）、Phase 1（#69）、Phase 2（#73）已完成；Phase 4 拆成 #101–#105 審查中；Phase 3 暫緩；下一步 Phase 5（工作台）
 > 對應：`docs/module-map.md` 模組二那行、ADR 0004（即時掃描 vs 靜態照片）、ADR 0005（E2 指標）
 > 使用方式：每次只交給 AI 工具一個 Phase，一個 Phase 一個 PR。
 
