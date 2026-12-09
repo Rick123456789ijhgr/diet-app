@@ -132,6 +132,8 @@ export const GROUP_TEXT: Record<string, string> = {
   optics: '光學',
   lighting: '光線',
   random: '隨機',
+  label_read: '文字排版',
+  label_checks: '邏輯驗證',
   // 未指定 group 的欄位
   '': '其他',
 }
@@ -201,6 +203,27 @@ export const BASIS_TEXT: Record<string, string> = {
   both: '每份與每 100',
 }
 
+/** 營養標示讀取的欄位（label_parsing.fields：表頭欄位與營養素）。 */
+export const LABEL_FIELD_TEXT: Record<string, string> = {
+  serving_size: '每一份量',
+  servings: '份數',
+  energy: '熱量',
+  protein: '蛋白質',
+  fat: '脂肪',
+  saturated_fat: '飽和脂肪',
+  trans_fat: '反式脂肪',
+  carbohydrate: '碳水化合物',
+  sugar: '糖',
+  sodium: '鈉',
+}
+
+/** 營養標示讀取的欄基準（label_parsing：每份、每 100 公克、每 100 毫升）。 */
+export const LABEL_COLUMN_TEXT: Record<string, string> = {
+  per_serving: '每份',
+  per_100g: '每 100 公克',
+  per_100ml: '每 100 毫升',
+}
+
 // 查詢函式：找不到對照時退回原始代碼，未知代碼至少看得到內容，不會變成空白
 /** 營養標示邏輯驗證規則（label_parsing.validation）。 */
 export const RULE_TEXT: Record<string, string> = {
@@ -247,3 +270,5 @@ export const nutrientText = (n: string) => NUTRIENT_TEXT[n] ?? n
 export const issueText = (c: string) => ISSUE_TEXT[c] ?? c
 export const unitText = (u: string) => UNIT_TEXT[u] ?? u
 export const ruleText = (r: string) => RULE_TEXT[r] ?? r
+export const labelFieldText = (f: string) => LABEL_FIELD_TEXT[f] ?? f
+export const labelColumnText = (c: string) => LABEL_COLUMN_TEXT[c] ?? c

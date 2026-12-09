@@ -207,6 +207,27 @@ export const labelSchema: ConfigClass = {
   ],
 }
 
+export const labelReadSchema: ConfigClass = {
+  name: 'LabelReadConfig',
+  doc: '營養標示讀取。',
+  defaults: { line_overlap: 0.5, preprocess: { enable_rectify: true, enable_glare: true } },
+  fields: [
+    {
+      name: 'line_overlap',
+      type: 'float',
+      default: 0.5,
+      label: '同一行的重疊比例',
+      label_en: 'Line overlap',
+      help: '',
+      calibrate: true,
+      group: 'label_read',
+      min: 0.05,
+      max: 1,
+      step: 0.05,
+    },
+  ],
+}
+
 export const foodSchema: ConfigClass = {
   name: 'FoodConfig',
   doc: '食物照片。',
@@ -264,7 +285,15 @@ export const bestFlowPresets = [
 ]
 
 export const schemas: ConfigSchemas = {
-  classes: [qualitySchema, degradationSchema, ladderSchema, zxingSchema, labelSchema, foodSchema],
+  classes: [
+    qualitySchema,
+    degradationSchema,
+    ladderSchema,
+    zxingSchema,
+    labelSchema,
+    labelReadSchema,
+    foodSchema,
+  ],
   enums: {
     PreprocessWarning: ['TOO_BLURRY'],
     Rung: ['raw', 'gray', 'binarize', 'sharpen', 'pipeline'],
@@ -1104,6 +1133,52 @@ export const handlers = [
       glare_ratio: glareOn ? 0.02 : -1,
       warnings: [],
       steps: [],
+    })
+  }),
+  // 營養標示讀取：前處理的定位關閉時模擬「判斷不出欄基準」，只回傳依位置讀到的值
+  http.post('*/workbench/v1/dev/label-read', async ({ request }) => {
+    const body = (await json(request)) as {
+      image_id: string
+      config?: { preprocess?: Record<string, unknown> }
+    }
+    const q = (value: string, unit: string) => ({ value, unit })
+    const located = body.config?.preprocess?.enable_rectify !== false
+    return HttpResponse.json({
+      image: artifact('ocr-in', 492, 832),
+      quad: located ? QUAD : [],
+      columns: located ? ['per_serving', 'per_100g'] : [],
+      cells: located
+        ? [
+            { field: 'servings', basis: '', value: '6', unit: '份' },
+            { field: 'protein', basis: 'per_serving', value: '2.1', unit: 'g' },
+            { field: 'protein', basis: 'per_100g', value: '7', unit: 'g' },
+          ]
+        : [{ field: 'servings', basis: '', value: '6', unit: '份' }],
+      fields: [
+        { field: 'servings', values: [q('6', '份')] },
+        { field: 'protein', values: [q('2.1', 'g'), q('7', 'g')] },
+      ],
+      lines: ['本包裝含 6 份', '蛋白質 2.1 公克 7.0 公克'],
+      boxes: [{ text: '蛋白質', x: 10, y: 20, w: 60, h: 18, score: 0.95 }],
+      checks: [{ rule: 'atwater', passed: false, detail: '標示 152、推算 120' }],
+      ocr_engine: 'fake-ocr 1.0',
+      warnings: located ? [] : ['LABEL_BASIS_UNKNOWN'],
+      steps: [],
+      truth: {
+        columns: ['per_serving', 'per_100g'],
+        correct: 1,
+        total: 2,
+        cells: [
+          {
+            field: 'protein',
+            column: 'per_serving',
+            expected: q('2.1', 'g'),
+            got: q('2.1', 'g'),
+            correct: true,
+          },
+          { field: 'sodium', column: 'per_100g', expected: q('417', 'mg'), correct: false },
+        ],
+      },
     })
   }),
   http.post('*/workbench/v1/dev/food', async ({ request }) => {

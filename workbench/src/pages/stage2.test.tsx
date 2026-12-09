@@ -195,6 +195,51 @@ describe('營養標示頁', () => {
   })
 })
 
+describe('標示讀取頁', () => {
+  it('顯示讀到的欄位、真值比對與邏輯驗證', async () => {
+    const user = userEvent.setup()
+    renderAt('/m1/inspect/label_read')
+    expect(await screen.findByText('讀到 3 格', {}, WAIT)).toBeInTheDocument()
+    expect(screen.getByText('每份、每 100 公克')).toBeInTheDocument()
+    expect(screen.getByText('1 / 2')).toBeInTheDocument()
+    // 欄位表：列為欄位、欄為欄基準；表頭欄位只放在第一欄
+    const fields = screen.getByRole('table', { name: '讀到的欄位' })
+    const protein = within(fields).getByText('蛋白質').closest('tr')!
+    expect(within(protein).getByText('2.1 g')).toBeInTheDocument()
+    expect(within(protein).getByText('7 g')).toBeInTheDocument()
+    expect(within(fields).getByText('6 份')).toBeInTheDocument()
+    // 真值比對：數值照後端字串顯示，沒讀到的格標示出來
+    const truth = screen.getByRole('table', { name: '真值比對' })
+    expect(within(truth).getByText('417 mg')).toBeInTheDocument()
+    expect(within(truth).getByText('沒讀到')).toBeInTheDocument()
+    expect(within(truth).getByText('正確')).toBeInTheDocument()
+    expect(screen.getAllByText(/熱量與三大營養素推算/).length).toBeGreaterThan(0)
+    // 文字行分頁
+    await user.click(screen.getByRole('radio', { name: /文字行/ }))
+    expect(screen.getByRole('list', { name: 'OCR 文字行' })).toHaveTextContent(
+      '蛋白質 2.1 公克 7.0 公克',
+    )
+  })
+
+  it('前處理參數與營養標示任務共用，以巢狀的 preprocess 送出', async () => {
+    const user = userEvent.setup()
+    renderAt('/m1/inspect/label')
+    await screen.findByText('處理完成', {}, WAIT)
+    // 在營養標示任務關閉定位
+    await user.click(screen.getByRole('button', { name: /營養標示參數/ }))
+    await user.click(screen.getByRole('switch', { name: '定位與透視校正' }))
+    await user.click(screen.getByRole('radio', { name: /標示讀取/ }))
+    // 判斷不出欄基準：改列依位置讀到的值，並顯示警告
+    expect(await screen.findByText('判斷不出', {}, WAIT)).toBeInTheDocument()
+    expect(screen.getAllByText(/判斷不出每份／每 100 公克欄/).length).toBeGreaterThan(0)
+    const fields = screen.getByRole('table', { name: '讀到的欄位' })
+    expect(within(fields).getByText('2.1 g、7 g')).toBeInTheDocument()
+    expect(bodies('/workbench/v1/dev/label-read')).toContainEqual(
+      expect.objectContaining({ config: { preprocess: { enable_rectify: false } } }),
+    )
+  })
+})
+
 describe('食物照片頁', () => {
   it('顯示菜數、與真值比較並列出各道菜', async () => {
     const user = userEvent.setup()

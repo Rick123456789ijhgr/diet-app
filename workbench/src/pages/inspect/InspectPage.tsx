@@ -9,6 +9,7 @@ import type { SceneId, SceneParams } from '@/lib/scenes'
 
 import { BarcodeTask, type LadderBody } from './BarcodeTask'
 import { FoodTask } from './FoodTask'
+import { LabelReadTask } from './LabelReadTask'
 import { LabelTask } from './LabelTask'
 import { QualityTask } from './QualityTask'
 import { isTaskId, TASK_BY_ID, type InspectShared, type TaskId } from './shared'
@@ -18,6 +19,8 @@ interface Configs {
   quality: ConfigOverride
   ladder: LadderBody
   label: ConfigOverride
+  /** 標示讀取的讀取參數；前處理參數與營養標示共用 label */
+  labelRead: ConfigOverride
   food: ConfigOverride
 }
 
@@ -25,6 +28,7 @@ const EMPTY_CONFIGS: Configs = {
   quality: {},
   ladder: { ladder: {}, zxing: {} },
   label: {},
+  labelRead: {},
   food: {},
 }
 
@@ -104,6 +108,16 @@ function Inspect({ task }: { task: TaskId }) {
       )
     case 'label':
       return <LabelTask shared={shared} config={configs.label} setConfig={update('label')} />
+    case 'label_read':
+      return (
+        <LabelReadTask
+          shared={shared}
+          config={configs.labelRead}
+          setConfig={update('labelRead')}
+          preprocess={configs.label}
+          setPreprocess={update('label')}
+        />
+      )
     case 'food':
       return <FoodTask shared={shared} config={configs.food} setConfig={update('food')} />
   }
