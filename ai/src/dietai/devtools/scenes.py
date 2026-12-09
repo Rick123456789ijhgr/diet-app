@@ -13,6 +13,7 @@ from typing import Any
 
 from dietai import synthetic
 from dietai.preprocess.types import Box, Ellipse, Image, Quad
+from dietai.synthetic.datasets import LABEL_TRUTH
 
 # 可用的場景名稱（只用於錯誤訊息；分派在 synthesize 中）
 SCENES = ("label", "ean13", "invoice", "nutrition", "food")
@@ -44,7 +45,8 @@ def synthesize(scene: str, params: dict[str, Any] | None = None) -> Scene:
     - ``label``：品質檢查用標示（``height``、``width``、``seed``）
     - ``ean13``：EAN-13 條碼（``code``、``module_px``…）；真值為條碼內容
     - ``invoice``：電子發票雙 QR（``left``、``right`` 為文字，以 ``encoding`` 編碼，預設 Big5）
-    - ``nutrition``：透視變形的營養標示（``strength``、``seed``…）；真值為表格四角
+    - ``nutrition``：透視變形的營養標示（``strength``、``seed``…）；真值為表格四角與各欄位
+      （``LABEL_TRUTH``，與 E2 合成資料集相同，可直接給 ``evaluation.label`` 評分）
     - ``food``：餐桌上的盤子（``n_dishes``、``seed``、``tilt``…）；真值為盤緣橢圓與其外接框
     """
     # 複製一份：invoice 分支會 pop 欄位，不可改到呼叫端的字典
@@ -71,7 +73,9 @@ def synthesize(scene: str, params: dict[str, Any] | None = None) -> Scene:
     if scene == "nutrition":
         img, quad = _call(synthetic.label_perspective_scene, params)
         return Scene(
-            img, f"合成營養標示（種子 {params.get('seed', 0)}）", {"quad": _quad_points(quad)}
+            img,
+            f"合成營養標示（種子 {params.get('seed', 0)}）",
+            {**LABEL_TRUTH, "quad": _quad_points(quad)},
         )
     if scene == "food":
         img, plates = _call(synthetic.food_scene, params)

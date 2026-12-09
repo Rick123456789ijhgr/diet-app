@@ -55,13 +55,14 @@ async def create_server(
     preprocess_pb2_grpc.add_PreprocessServiceServicer_to_server(
         PreprocessServicer(store if dev_tools else None), server
     )
-    label_pb2_grpc.add_LabelServiceServicer_to_server(
-        LabelServicer(ocr, store if dev_tools else None, ocr_error), server
-    )
+    label = LabelServicer(ocr, store if dev_tools else None, ocr_error)
+    label_pb2_grpc.add_LabelServiceServicer_to_server(label, server)
     serving = [PREPROCESS_SERVICE, LABEL_SERVICE]
     if dev_tools:
         assert store is not None
-        workbench_pb2_grpc.add_WorkbenchServiceServicer_to_server(WorkbenchServicer(store), server)
+        workbench_pb2_grpc.add_WorkbenchServiceServicer_to_server(
+            WorkbenchServicer(store, label), server
+        )
         serving.append(WORKBENCH_SERVICE)
 
     # types-grpcio-health-checking 沒有收錄 aio 子模組（執行期存在）
