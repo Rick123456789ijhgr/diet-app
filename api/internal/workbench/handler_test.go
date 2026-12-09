@@ -34,11 +34,16 @@ type fakeAI struct {
 	invoice     func(*dietaiv1.LocateInvoiceQrRequest) (*dietaiv1.LocateInvoiceQrResponse, error)
 	label       func(*dietaiv1.PreprocessLabelRequest) (*dietaiv1.PreprocessLabelResponse, error)
 	food        func(*dietaiv1.PreprocessFoodRequest) (*dietaiv1.PreprocessFoodResponse, error)
+	readLabel   func(*dietaiv1.ReadLabelRequest) (*dietaiv1.ReadLabelResponse, error)
 	schemasJSON string
 }
 
 func (f *fakeAI) CheckQuality(_ context.Context, r *dietaiv1.CheckQualityRequest, _ ...grpc.CallOption) (*dietaiv1.CheckQualityResponse, error) {
 	return f.quality(r)
+}
+
+func (f *fakeAI) ReadLabel(_ context.Context, r *dietaiv1.ReadLabelRequest, _ ...grpc.CallOption) (*dietaiv1.ReadLabelResponse, error) {
+	return f.readLabel(r)
 }
 
 func (f *fakeAI) PutImage(_ context.Context, r *dietaiv1.PutImageRequest, _ ...grpc.CallOption) (*dietaiv1.PutImageResponse, error) {
