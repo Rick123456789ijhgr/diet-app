@@ -13,12 +13,13 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict
 from decimal import Decimal
 from typing import Any
 
 from dietai.devtools.store import StoredImage
+from dietai.evaluation.label import FieldComparison
 from dietai.label_parsing.fields import Quantity
 from dietai.label_parsing.reader import LabelReading
 from dietai.preprocess import DecodeHit, InvoiceQrResult, LadderResult, QualityReport, RungAttempt
@@ -141,6 +142,11 @@ def ellipse(e: Ellipse) -> preprocess_pb2.Ellipse:
     return preprocess_pb2.Ellipse(cx=e.cx, cy=e.cy, major=e.major, minor=e.minor, angle=e.angle)
 
 
+def label_quantity(q: Quantity) -> label_pb2.LabelQuantity:
+    """數值與單位 → ``LabelQuantity``；數值為十進位字串（不經浮點數）。"""
+    return label_pb2.LabelQuantity(value=decimal_text(q.value), unit=q.unit)
+
+
 def label_response(
     r: LabelReading, image: preprocess_pb2.ImageOutput
 ) -> label_pb2.ParseLabelResponse:
@@ -150,17 +156,14 @@ def label_response(
     不經浮點數。``image`` 為前處理後的影像，由呼叫端依開發模式決定附檔或給暫存區的 id。
     """
 
-    def quantity(q: Quantity) -> label_pb2.LabelQuantity:
-        return label_pb2.LabelQuantity(value=decimal_text(q.value), unit=q.unit)
-
     out = label_pb2.ParseLabelResponse(
         cells=[
-            label_pb2.LabelCell(field=f, basis=basis, quantity=quantity(q))
+            label_pb2.LabelCell(field=f, basis=basis, quantity=label_quantity(q))
             for (f, basis), q in r.cells.items()
         ],
         columns=list(r.columns),
         fields=[
-            label_pb2.LabelFieldValues(field=f, values=[quantity(q) for q in values])
+            label_pb2.LabelFieldValues(field=f, values=[label_quantity(q) for q in values])
             for f, values in r.fields.items()
         ],
         lines=list(r.lines),
@@ -193,3 +196,27 @@ def label_response(
 def decimal_text(value: Decimal) -> str:
     """十進位數 → 不帶指數與多餘 0 的字串（``2.10`` → ``"2.1"``、``1E+2`` → ``"100"``）。"""
     return format(value.normalize(), "f")
+
+
+def label_truth_score(
+    columns: Sequence[str], comparisons: Sequence[FieldComparison]
+) -> workbench_pb2.LabelTruthScore:
+    """真值逐格比對（``evaluation.label.compare_fields``）→ ``LabelTruthScore``。
+
+    數值為十進位字串，不經浮點數。
+    """
+
+    cells = []
+    for c in comparisons:
+        cell = workbench_pb2.LabelTruthCell(
+            field=c.field, column=c.column, expected=label_quantity(c.expected), correct=c.correct
+        )
+        if c.got is not None:
+            cell.got.CopyFrom(label_quantity(c.got))
+        cells.append(cell)
+    return workbench_pb2.LabelTruthScore(
+        columns=list(columns),
+        correct=sum(c.correct for c in comparisons),
+        total=len(comparisons),
+        cells=cells,
+    )

@@ -37,6 +37,7 @@ from dietai.devtools.views import (
     mask_on_small,
 )
 from dietai.evaluation.image_names import MIN_SEQ_WIDTH, NO_CODE
+from dietai.evaluation.label import LabelTruth, compare_fields
 from dietai.preprocess import (
     FoodConfig,
     LabelConfig,
@@ -50,8 +51,9 @@ from dietai.preprocess import (
 from dietai.preprocess.ops import resize_short_side
 from dietai.preprocess.types import Image, Rung
 from dietai.server import convert
+from dietai.server.label import LabelServicer
 from dietai.server.rpc import RpcError, stream, unary
-from dietai.v1 import workbench_pb2, workbench_pb2_grpc
+from dietai.v1 import preprocess_pb2, workbench_pb2, workbench_pb2_grpc
 
 # 找最佳流程真值表的縮圖短邊（像素）
 _THUMB_SHORT_SIDE = 240
@@ -73,8 +75,37 @@ _SIMPLE_VIEWS: dict[str, tuple[type[Any], str, Callable[[Image, Any], Image]]] =
 class WorkbenchServicer(workbench_pb2_grpc.WorkbenchServiceServicer):
     """工作台 gRPC 服務；所有影像經同一個 ``ImageStore`` 以 ID 往返，避免重複傳送大圖。"""
 
-    def __init__(self, store: ImageStore) -> None:
+    def __init__(self, store: ImageStore, label: LabelServicer | None = None) -> None:
         self._store = store
+        # 營養標示讀取與 LabelService 共用同一個 servicer（同一個 OCR 引擎與快取）
+        self._label = label
+
+    @unary
+    def ReadLabel(self, request: workbench_pb2.ReadLabelRequest) -> workbench_pb2.ReadLabelResponse:
+        """營養標示讀取（與 ``ParseLabel`` 同一流程）；影像帶有欄位真值時以 E2 的方式逐格比對。"""
+        if self._label is None:
+            raise RpcError(grpc.StatusCode.FAILED_PRECONDITION, "OCR_UNAVAILABLE", "OCR 引擎未設定")
+        source = preprocess_pb2.ImageInput(image_id=request.image_id)
+        reading, response = self._label.read(source, request.config_json)
+        out = workbench_pb2.ReadLabelResponse(reading=response)
+        truth = self._store.get(request.image_id).truth or {}
+        # 只有帶欄位（header／facts）的真值才評分；其他場景的真值（條碼、盤緣）不是標示真值
+        if "header" in truth or "facts" in truth:
+            try:
+                # 只評欄位：四角在單張檢視的「營養標示」任務比對，且場景的四角格式（{x, y}）
+                # 與 E2 真值檔（[x, y]）不同
+                label_truth = LabelTruth.from_dict(
+                    {k: v for k, v in truth.items() if k in ("columns", "header", "facts")}
+                )
+            except ValueError as exc:
+                out.truth_error = str(exc)
+            else:
+                out.truth.CopyFrom(
+                    convert.label_truth_score(
+                        label_truth.columns, compare_fields(label_truth, reading.fields)
+                    )
+                )
+        return out
 
     @unary
     def GetConfigSchemas(

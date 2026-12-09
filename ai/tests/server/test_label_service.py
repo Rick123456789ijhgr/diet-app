@@ -218,3 +218,81 @@ def test_ocr_from_env_off_and_bad_spec(tmp_path):
     assert bad.engine is None
     assert "nosuch" in bad.error
     bad.close()  # 沒有引擎時關閉不出錯
+
+
+# ---- 工作台 ReadLabel（模組二 Phase 5）：與 ParseLabel 同一流程，另以真值評分 ----
+
+
+def _read_label(server, image_id: str, config=RAW):
+    wb = workbench_pb2_grpc.WorkbenchServiceStub(server.channel)
+    return wb.ReadLabel(
+        workbench_pb2.ReadLabelRequest(image_id=image_id, config_json=json.dumps(config))
+    )
+
+
+def _put(server, truth=None) -> str:
+    return server.store.put(np.full((60, 80, 3), 200, dtype=np.uint8), "測試標示", truth).image_id
+
+
+def test_read_label_scores_synthetic_truth(start_server):
+    """合成營養標示的真值（LABEL_TRUTH）與 LINES 一致：每一格都正確。"""
+    server = start_server(dev_tools=True, ocr=FakeOcr(LINES))
+    wb = workbench_pb2_grpc.WorkbenchServiceStub(server.channel)
+    ref = wb.Synthesize(workbench_pb2.SynthesizeRequest(scene="nutrition")).image
+    resp = _read_label(server, ref.image_id)
+
+    assert resp.reading.image.artifact_id  # 開發模式：OCR 輸入影像存進暫存區
+    assert ("protein", "per_serving") in _cells(resp.reading)
+    assert resp.HasField("truth") and not resp.truth_error
+    assert list(resp.truth.columns) == ["per_serving", "per_100g"]
+    # 表頭 2 格＋8 個營養素 × 2 欄
+    assert (resp.truth.correct, resp.truth.total) == (18, 18)
+    protein = next(c for c in resp.truth.cells if (c.field, c.column) == ("protein", "per_serving"))
+    assert (protein.expected.value, protein.got.value, protein.correct) == ("2.1", "2.1", True)
+
+
+def test_read_label_marks_wrong_and_missing_cells(start_server):
+    lines = [ln.replace("2.10 公克", "2.2 公克") for ln in LINES if not ln.startswith("鈉")]
+    server = start_server(dev_tools=True, ocr=FakeOcr(lines))
+    from dietai.synthetic.datasets import LABEL_TRUTH
+
+    resp = _read_label(server, _put(server, dict(LABEL_TRUTH)))
+    cells = {(c.field, c.column): c for c in resp.truth.cells}
+    wrong = cells["protein", "per_serving"]
+    assert (wrong.correct, wrong.got.value, wrong.expected.value) == (False, "2.2", "2.1")
+    missing = cells["sodium", "per_100g"]
+    assert not missing.correct and not missing.HasField("got")
+    # 蛋白質每份讀錯、鈉兩欄沒讀到
+    assert (resp.truth.correct, resp.truth.total) == (15, 18)
+
+
+def test_read_label_without_label_truth(start_server):
+    server = start_server(dev_tools=True, ocr=FakeOcr(LINES))
+    for truth in (None, {"text": "4710088410108", "format": "EAN13"}):
+        resp = _read_label(server, _put(server, truth))
+        assert not resp.HasField("truth") and not resp.truth_error
+        assert resp.reading.cells  # 讀取結果照常回傳
+
+
+def test_read_label_reports_bad_truth(start_server):
+    server = start_server(dev_tools=True, ocr=FakeOcr(LINES))
+    resp = _read_label(
+        server, _put(server, {"columns": ["per_serving"], "facts": {"protein": ["x"]}})
+    )
+    assert not resp.HasField("truth")
+    assert "protein" in resp.truth_error
+    assert resp.reading.cells
+
+
+def test_read_label_errors(start_server):
+    server = start_server(dev_tools=True, ocr=None)
+    image_id = _put(server)
+    _expect_error(
+        lambda: _read_label(server, image_id),
+        grpc.StatusCode.FAILED_PRECONDITION,
+        "OCR_UNAVAILABLE",
+    )
+    server = start_server(dev_tools=True, ocr=FakeOcr(LINES))
+    _expect_error(
+        lambda: _read_label(server, "missing"), grpc.StatusCode.NOT_FOUND, "IMAGE_NOT_FOUND"
+    )

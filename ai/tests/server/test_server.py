@@ -169,7 +169,10 @@ def test_degrade_with_geometry_keeps_position_free_truth(wb):
     rotated = _degrade(wb, code.image_id, {"rotate_deg": 10})
     assert rotated.truth_json and json.loads(rotated.truth_json) == json.loads(code.truth_json)
     label = wb.Synthesize(workbench_pb2.SynthesizeRequest(scene="nutrition")).image
-    assert _degrade(wb, label.image_id, {"rotate_deg": 10}).truth_json == ""
+    # 營養標示：欄位值與位置無關而保留，四角拿掉
+    rotated_label = json.loads(_degrade(wb, label.image_id, {"rotate_deg": 10}).truth_json)
+    assert "quad" not in rotated_label
+    assert rotated_label["facts"] == json.loads(label.truth_json)["facts"]
 
 
 def test_render_views_and_artifact(wb, uploaded):

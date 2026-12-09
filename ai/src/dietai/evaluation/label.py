@@ -143,23 +143,44 @@ class FieldScore:
         return self.correct == self.total
 
 
-def score_fields(truth: LabelTruth, parsed: Mapping[str, Sequence[Quantity]]) -> FieldScore:
-    """比對 ``fields.parse_fields`` 的結果與真值。
+@dataclass(frozen=True)
+class FieldComparison:
+    """真值的一格與讀到的值（沒讀到為 ``None``）。``column`` 為真值的欄，表頭欄位為空字串。"""
+
+    field: str
+    column: str
+    expected: Quantity
+    got: Quantity | None
+
+    @property
+    def correct(self) -> bool:
+        return self.got == self.expected
+
+
+def compare_fields(
+    truth: LabelTruth, parsed: Mapping[str, Sequence[Quantity]]
+) -> list[FieldComparison]:
+    """逐格對應真值與 ``fields.parse_fields`` 的結果，依真值的順序。
 
     營養素依 ``columns`` 的順序對應讀到的第幾個數值（第 1 欄對第 1 個值）；表頭欄位取第一個值。
-    多讀到的值不扣分（例如真值只標了每份，但標示上也有每 100 公克）；少讀到的欄算錯。
+    工作台的逐格顯示與 ``score_fields`` 共用這個對應方式。
     """
-    correct = 0
-    wrong: dict[tuple[str, str], Quantity | None] = {}
+    out: list[FieldComparison] = []
     for (name, col), expected in truth.cells.items():
         values = parsed.get(name, ())
         i = truth.columns.index(col) if col else 0
-        got = values[i] if i < len(values) else None
-        if got == expected:
-            correct += 1
-        else:
-            wrong[name, col] = got
-    return FieldScore(correct, len(truth.cells), wrong)
+        out.append(FieldComparison(name, col, expected, values[i] if i < len(values) else None))
+    return out
+
+
+def score_fields(truth: LabelTruth, parsed: Mapping[str, Sequence[Quantity]]) -> FieldScore:
+    """比對 ``fields.parse_fields`` 的結果與真值（對應方式見 ``compare_fields``）。
+
+    多讀到的值不扣分（例如真值只標了每份，但標示上也有每 100 公克）；少讀到的欄算錯。
+    """
+    comparisons = compare_fields(truth, parsed)
+    wrong = {(c.field, c.column): c.got for c in comparisons if not c.correct}
+    return FieldScore(len(comparisons) - len(wrong), len(comparisons), wrong)
 
 
 def normalize_for_cer(text: str) -> str:

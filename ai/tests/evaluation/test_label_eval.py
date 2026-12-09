@@ -11,7 +11,9 @@ from dietai.evaluation import (
     quad_error,
     score_fields,
 )
+from dietai.evaluation.label import compare_fields
 from dietai.label_parsing import parse_fields
+from dietai.synthetic.datasets import LABEL_TRUTH
 
 TRUTH = {
     "columns": ["per_serving", "per_100g"],
@@ -60,6 +62,27 @@ def test_score_counts_wrong_and_missing_cells():
     }
     assert score.wrong["servings", ""] is None
     assert str(score.wrong["energy", "per_100g"]) == "50.7kcal"
+
+
+def test_compare_fields_matches_score_fields():
+    """工作台逐格顯示（compare_fields）與 E2 評分（score_fields）的判定一致。"""
+    truth = LabelTruth.from_dict(TRUTH)
+    parsed = parse_fields(["每一份量 30公克", "熱量 152 大卡 50.7 大卡", "蛋白質 2.1 公克"])
+    comparisons = compare_fields(truth, parsed)
+    score = score_fields(truth, parsed)
+    assert [(c.field, c.column) for c in comparisons] == list(truth.cells)
+    assert {(c.field, c.column): c.got for c in comparisons if not c.correct} == score.wrong
+    assert sum(c.correct for c in comparisons) == score.correct
+    energy = next(c for c in comparisons if (c.field, c.column) == ("energy", "per_100g"))
+    assert (str(energy.expected), str(energy.got)) == ("507kcal", "50.7kcal")
+    protein = next(c for c in comparisons if (c.field, c.column) == ("protein", "per_100g"))
+    assert protein.got is None and not protein.correct
+
+
+def test_synthetic_label_truth_is_valid():
+    """合成營養標示的真值（工作台 nutrition 場景與 E2 合成資料集共用）可直接評分。"""
+    truth = LabelTruth.from_dict(LABEL_TRUTH)
+    assert len(truth.cells) == 2 + 8 * 2
 
 
 @pytest.mark.parametrize(

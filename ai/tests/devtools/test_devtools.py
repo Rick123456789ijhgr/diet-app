@@ -100,6 +100,10 @@ def test_schema_covers_every_param_field_and_is_json():
     json.dumps(schemas)  # 可直接序列化
     by_name = {c["name"]: c for c in schemas["classes"]}
     assert set(by_name) == {cls.__name__ for cls in SCHEMA_CLASSES}
+    # 營養標示讀取的參數（巢狀的 preprocess 不產生表單，只出現在 defaults）
+    read = by_name["LabelReadConfig"]
+    assert {f["name"] for f in read["fields"]} >= {"line_overlap", "atwater_rel_tol"}
+    assert "enable_rectify" in read["defaults"]["preprocess"]
     quality = {f["name"]: f for f in by_name["QualityConfig"]["fields"]}
     assert quality["blur_min"] == {
         "name": "blur_min",
@@ -250,6 +254,10 @@ def test_synthesize_every_scene(scene):
 
 def test_synthesize_truth():
     assert len(synthesize("nutrition", {"seed": 1}).truth["quad"]) == 4
+    # 營養標示也附欄位真值（與 E2 合成資料集相同），供工作台「營養標示讀取」評分
+    nutrition = synthesize("nutrition", {}).truth
+    assert nutrition["facts"]["protein"] == ["2.1 g", "7.0 g"]
+    assert nutrition["columns"] == ["per_serving", "per_100g"]
     assert synthesize("ean13", {}).truth["format"] == "EAN13"
     assert synthesize("label", {"height": 64, "width": 96}).image.shape == (64, 96, 3)
 
