@@ -42,6 +42,9 @@ class PaddleEngine:
     （首次執行會下載模型），之後每張影像只傳一次 PNG；用完呼叫 ``close``，或以 ``with`` 使用。
     """
 
+    # 子行程的程式也影響結果（框的換算），列入快取鍵的程式碼雜湊（``cache.code_digest``）
+    code_files = (WORKER,)
+
     def __init__(self, size: str = "server", python: str | Path | None = None) -> None:
         if size not in SIZES:
             raise ValueError(f"size 須為 {list(SIZES)} 之一，收到 {size!r}")

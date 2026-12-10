@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
+from collections.abc import Iterable
 from dataclasses import asdict
+from pathlib import Path
 
 import numpy as np
 
@@ -23,22 +26,41 @@ def image_digest(img: Image) -> str:
     return h.hexdigest()
 
 
+def code_digest(engine: OcrEngine) -> str:
+    """轉接器程式碼的 sha256 前 12 碼：引擎類別所在的原始檔，加上引擎的 ``code_files``。
+
+    改了轉接器的處理（例如文字框的分行、座標換算）時快取自動失效，不必記得更新
+    ``CACHE_VERSION``。``code_files`` 給程式不在同一個檔案的引擎用（PaddleOCR 的子行程）。
+    """
+    files: list[Path] = []
+    source = inspect.getsourcefile(type(engine))
+    if source is not None:
+        files.append(Path(source))
+    extra: Iterable[str | Path] = getattr(engine, "code_files", ())
+    files.extend(Path(f) for f in extra)
+    h = hashlib.sha256()
+    for f in files:
+        h.update(f.read_bytes())
+    return h.hexdigest()[:12]
+
+
 class CachedOcr:
     """在 ``engine`` 外包一層快取，本身也符合 ``OcrEngine`` 介面。
 
-    快取鍵為（格式版本, ``engine.name``, 影像雜湊）；``engine.name`` 須含引擎、版本、模型與設定，
-    換了任何一項就是不同的鍵。``hits``／``misses`` 記錄命中次數，供實驗紀錄。
+    快取鍵為（格式版本, ``engine.name``, 轉接器程式碼雜湊, 影像雜湊）；``engine.name`` 須含引擎、
+    版本、模型與設定，換了任何一項就是不同的鍵。``hits``／``misses`` 記錄命中次數，供實驗紀錄。
     """
 
     def __init__(self, engine: OcrEngine, cache: Cache) -> None:
         self.engine = engine
         self.cache = cache
         self.name = engine.name
+        self._prefix = f"{CACHE_VERSION}|{engine.name}|code={code_digest(engine)}"
         self.hits = 0
         self.misses = 0
 
     def __call__(self, img: Image) -> list[OcrBox]:
-        key = f"{CACHE_VERSION}|{self.engine.name}|{image_digest(img)}"
+        key = f"{self._prefix}|{image_digest(img)}"
         raw = self.cache.get(key)
         if raw is not None:
             self.hits += 1

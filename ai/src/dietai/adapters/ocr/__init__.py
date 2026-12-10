@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dietai.adapters.ocr.cache import CachedOcr, image_digest
+from dietai.adapters.ocr.cache import CachedOcr, code_digest, image_digest
 from dietai.adapters.ocr.locked import LockedOcr
 from dietai.adapters.ocr.paddle import PaddleEngine
 from dietai.adapters.ocr.tesseract import TesseractEngine
@@ -48,6 +48,7 @@ __all__ = [
     "LockedOcr",
     "PaddleEngine",
     "TesseractEngine",
+    "code_digest",
     "image_digest",
     "make_engine",
 ]
