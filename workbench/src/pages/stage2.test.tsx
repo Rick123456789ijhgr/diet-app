@@ -162,7 +162,11 @@ describe('影像與結果配對（條碼、食物）', () => {
     server.use(
       http.post('*/workbench/v1/dev/views', async ({ request }) => {
         const body = (await request.clone().json()) as { image_id: string }
-        if (body.image_id.includes('seed1')) await delay('infinite')
+        if (body.image_id.includes('seed1')) {
+          // 延遲的請求不會走到預設處理器，要自己記下
+          requests.push({ path: new URL(request.url).pathname, body })
+          await delay('infinite')
+        }
         return undefined
       }),
     )
