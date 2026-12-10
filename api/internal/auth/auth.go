@@ -42,10 +42,13 @@ const MinPasswordLen = 10
 
 // 登入限制：同一帳號在 lockWindow 內失敗 maxFailures 次後暫停登入；
 // argon2id 每次約用 64 MiB，同時最多計算 maxConcurrentHashes 個，避免大量請求耗盡記憶體。
+// 失敗紀錄最多追蹤 maxTrackedUsernames 個帳號（帳號名稱最長 32 碼，約數 MB）；
+// 清掉過期紀錄後仍滿時，暫停尚未追蹤的帳號登入（ErrTooManyAttempts），寧可暫時擋人也不無限成長。
 const (
 	maxFailures         = 10
 	lockWindow          = 15 * time.Minute
 	maxConcurrentHashes = 4
+	maxTrackedUsernames = 50000
 )
 
 // User 是組員帳號。
@@ -96,7 +99,15 @@ func NewService(store Store) *Service {
 // Login 驗證帳號密碼並建立工作階段，回傳要放進 Cookie 的 token。
 func (s *Service) Login(ctx context.Context, username, password string) (User, string, error) {
 	username = strings.TrimSpace(username)
-	if s.locked(username) {
+	// 格式不符的帳號不可能存在（CreateUser 只接受這個格式，格式本身公開），直接拒絕：
+	// 不查資料庫、不做雜湊，也不記失敗紀錄，避免以超長或大量亂碼帳號名稱耗盡記憶體
+	if !usernamePattern.MatchString(username) {
+		return User{}, "", ErrInvalidCredentials
+	}
+	// 先把這次嘗試記成失敗（檢查與記錄在同一把鎖內），成功才清除：
+	// 並行的請求因此不能同時通過檢查，同一帳號實際比對密碼的次數不超過 maxFailures
+	attempt, ok := s.beginAttempt(username)
+	if !ok {
 		return User{}, "", ErrTooManyAttempts
 	}
 	user, hash, err := s.store.UserByUsername(ctx, username)
@@ -104,14 +115,15 @@ func (s *Service) Login(ctx context.Context, username, password string) (User, s
 		hash, err = s.dummyHash, nil
 	}
 	if err != nil {
+		s.cancelAttempt(username, attempt) // 資料庫錯誤不算使用者的失敗
 		return User{}, "", err
 	}
-	ok, err := s.verify(ctx, password, hash)
+	match, err := s.verify(ctx, password, hash)
 	if err != nil {
+		// 等待雜湊名額時被取消：仍算一次嘗試，否則可用「送出即取消」繞過計數
 		return User{}, "", err
 	}
-	if !ok || user.ID == "" || user.Disabled {
-		s.recordFailure(username)
+	if !match || user.ID == "" || user.Disabled {
 		return User{}, "", ErrInvalidCredentials
 	}
 	s.clearFailures(username)
@@ -196,22 +208,44 @@ func (s *Service) recent(username string) []time.Time {
 	return kept
 }
 
-func (s *Service) locked(username string) bool {
+// beginAttempt 在帳號未鎖定時記下一次嘗試並回傳其時間；已鎖定或追蹤的帳號數已滿時回傳 false。
+func (s *Service) beginAttempt(username string) (time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.recent(username)) >= maxFailures
-}
-
-func (s *Service) recordFailure(username string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	// 大量不同帳號（含不存在的）失敗時，先清掉過期的紀錄，避免記憶體無限成長
-	if len(s.failures) > 10000 {
+	recent := s.recent(username)
+	if len(recent) >= maxFailures {
+		return time.Time{}, false
+	}
+	if recent == nil && len(s.failures) >= maxTrackedUsernames {
+		// 大量不同帳號（含不存在的）失敗時，先清掉過期的紀錄；仍滿就暫停新帳號登入
 		for name := range s.failures {
 			s.recent(name)
 		}
+		if len(s.failures) >= maxTrackedUsernames {
+			return time.Time{}, false
+		}
 	}
-	s.failures[username] = append(s.recent(username), s.now())
+	t := s.now()
+	s.failures[username] = append(recent, t)
+	return t, true
+}
+
+// cancelAttempt 撤回 beginAttempt 記下的那一次嘗試（例如查詢帳號時資料庫出錯）。
+func (s *Service) cancelAttempt(username string, t time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.failures[username]
+	for i, ft := range list {
+		if ft.Equal(t) {
+			list = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(list) == 0 {
+		delete(s.failures, username)
+		return
+	}
+	s.failures[username] = list
 }
 
 func (s *Service) clearFailures(username string) {
