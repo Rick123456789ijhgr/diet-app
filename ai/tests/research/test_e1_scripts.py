@@ -249,3 +249,28 @@ def test_adaptive_end_to_end(tmp_path):
     assert "量測" not in again.splitlines()[0] and "| f |" in again
     assert "--gate" in _fail("adaptive.py", str(run_dir), "--gate", "blur<=1")
     assert "multiscale@9" in _fail("adaptive.py", str(run_dir), "--order", "x=raw,multiscale@9")
+
+    # 結果含測試集：命令列上的 --order／--gate 拒絕，只接受凍結檔，並留下紀錄（規則 7）
+    methods = run_dir / "methods.csv"
+    lines = methods.read_text(encoding="utf-8-sig").splitlines()
+    split = lines[0].split(",").index("split")
+    rows = [ln.split(",") for ln in lines[1:]]
+    for r in rows:
+        r[split] = "test"
+    methods.write_text("\n".join([lines[0], *(",".join(r) for r in rows)]) + "\n", encoding="utf-8")
+    assert "--frozen" in _fail("adaptive.py", str(run_dir), "--order", "f=raw,deskew")
+    assert "--frozen" in _fail("adaptive.py", str(run_dir), "--gate", "blur<100")
+    assert "調整門檻" in _fail("adaptive.py", str(run_dir), "--tune")
+    frozen = tmp_path / "frozen.json"
+    frozen.write_text(
+        json.dumps({"orders": {"f": ["raw", "deskew"]}, "gates": ["blur<100"]}), encoding="utf-8"
+    )
+    tested = _run("adaptive.py", str(run_dir), "--policy", str(tuned), "--frozen", str(frozen))
+    assert "結果含測試集" in tested and "| f |" in tested and "`blur < 100`" in tested
+    assert "| greedy |" not in tested
+    _run("adaptive.py", str(run_dir), "--policy", str(tuned), "--frozen", str(frozen))
+    log = (run_dir / "adaptive_test_evaluations.log").read_text(encoding="utf-8").splitlines()
+    assert len(log) == 2 and "凍結檔" in log[0]
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"orders": {"f": "raw"}}), encoding="utf-8")
+    assert "orders" in _fail("adaptive.py", str(run_dir), "--frozen", str(bad))

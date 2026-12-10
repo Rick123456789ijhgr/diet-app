@@ -3,11 +3,15 @@
     python adaptive.py                      # 最新一次 run_methods.py 的結果、預設策略
     python adaptive.py runs/<資料夾> --policy configs/adaptive/r0_default.json --tune
     python adaptive.py runs/<資料夾> --gate "blur<100" --gate "contrast<60" --by condition
-    python adaptive.py runs/<資料夾> --order frozen=raw,deskew,multiscale@2   # 測試集用凍結的順序
+    python adaptive.py runs/<資料夾> --order frozen=raw,deskew,multiscale@2   # 指定比較的順序
+    python adaptive.py runs/<資料夾> --frozen configs/adaptive/frozen_xxx.json  # 測試集：凍結檔
 
 第一次執行時量測每張影像的品質，寫到 <執行資料夾>/features.csv（之後沿用）。
 比較基準預設為在同一份結果上貪婪選出的逐步升級（`greedy`）；結果含測試集時不做貪婪選擇與門檻調整
-（規則 7），須以 --order 與凍結的策略檔評估。
+（規則 7），比較的順序與品質檢查門檻只接受凍結檔（--frozen），不接受命令列上的 --order／--gate，
+避免在測試集上反覆手動嘗試。
+凍結檔格式：{"orders": {"名稱": ["方法", …]}, "gates": ["blur<100", …]}；
+報告開頭記下凍結檔與策略檔的 SHA-256，並附加一列到 <執行資料夾>/adaptive_test_evaluations.log。
 --tune 在 dev 上調整門檻，調整後的策略寫到 <執行資料夾>/policy_<名稱>_tuned.json（含調整紀錄）；
 要沿用就把它複製到 configs/adaptive/ 並改名，不覆寫原檔。
 寫出 summary_adaptive_<名稱>.md、adaptive_<名稱>.csv（每個變體一列）與 feature_bins.csv。
@@ -18,10 +22,13 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
+import json
 import re
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +54,8 @@ from dietai.preprocess import FEATURE_NAMES, Rule, load_policy, save_policy
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_POLICY = HERE / "configs" / "adaptive" / "r0_default.json"
+# 測試集評估的紀錄（每次附加一列）
+TEST_LOG = "adaptive_test_evaluations.log"
 _GATE = re.compile(r"^\s*(\w+)\s*([<>])\s*([-+0-9.eE]+)\s*$")
 
 
@@ -84,6 +93,26 @@ def _gates(values: Sequence[str]) -> list[Rule]:
     return gates
 
 
+def _frozen(path: Path) -> tuple[dict[str, list[str]], list[Rule]]:
+    """讀凍結檔：``{"orders": {名稱: [方法, …]}, "gates": ["量測值<門檻", …]}``（兩者皆可省略）。"""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or set(data) - {"orders", "gates"}:
+        raise ValueError(f"凍結檔只能有 orders、gates 兩個鍵：{path}")
+    orders = data.get("orders", {})
+    gates = data.get("gates", [])
+    if not isinstance(orders, dict) or not all(
+        isinstance(v, list) and all(isinstance(m, str) for m in v) for v in orders.values()
+    ):
+        raise ValueError(f"凍結檔的 orders 格式為 {{名稱: [方法, …]}}：{path}")
+    if not isinstance(gates, list) or not all(isinstance(g, str) for g in gates):
+        raise ValueError(f'凍結檔的 gates 格式為 ["量測值<門檻", …]：{path}')
+    return _orders([f"{k}={','.join(v)}" for k, v in orders.items()]), _gates(gates)
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def main(argv: list[str] | None = None) -> int:
     """解析參數、評估自適應策略並寫出報告；``argv`` 供測試傳入，省略時讀命令列。"""
     for stream in (sys.stdout, sys.stderr):  # Windows 主控台與管線預設非 UTF-8
@@ -104,6 +133,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--gate", action="append", default=[], help="評估的品質檢查門檻，例如 blur<100（可重複）"
     )
+    p.add_argument(
+        "--frozen",
+        type=Path,
+        default=None,
+        help="凍結檔（JSON：orders、gates）；結果含測試集時只接受這種方式",
+    )
     p.add_argument("--seed", type=int, default=0, help="bootstrap 亂數種子")
     args = p.parse_args(argv)
 
@@ -118,6 +153,10 @@ def main(argv: list[str] | None = None) -> int:
         policy = load_policy(args.policy)
         orders = _orders(args.order)
         gates = _gates(args.gate)
+        if args.frozen is not None:
+            frozen_orders, frozen_gates = _frozen(args.frozen)
+            orders = {**orders, **frozen_orders}
+            gates = [*gates, *frozen_gates]
     except (OSError, ValueError) as e:
         p.error(f"讀不到執行結果、策略檔或參數錯誤：{e}")
     if not rows:
@@ -140,6 +179,11 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         p.error(f"沒有這些標籤欄：{unknown}；可用：{tags}")
     tested = any(is_test_row(r) for r in rows)
+    if tested and (args.order or args.gate):
+        p.error(
+            "結果含測試集：比較的順序與門檻只接受凍結檔（--frozen），"
+            "不接受命令列上的 --order／--gate（規則 7）"
+        )
 
     feat_path = Path(run_dir) / FEATURES_FILE
     if feat_path.is_file() and not args.remeasure:
@@ -208,6 +252,17 @@ def main(argv: list[str] | None = None) -> int:
         ]
     except ValueError as e:  # 策略用到結果表沒有的方法、缺量測值等
         p.error(str(e))
+    if tested:  # 測試集的評估記下用了哪個版本的策略與凍結檔，事後可查是否反覆嘗試
+        frozen = [("策略檔", Path(args.policy))]
+        if args.frozen is not None:
+            frozen.append(("凍結檔", args.frozen))
+        lines = [f"- {k}：`{v}`（SHA-256 `{_sha256(v)}`）" for k, v in frozen]
+        report = "\n".join(
+            ["> 結果含測試集；評估使用的檔案：", *(f"> {ln}" for ln in lines), "", report]
+        )
+        # 每次在測試集上的評估都附加一列（不覆寫），留下嘗試次數的紀錄
+        with (Path(run_dir) / TEST_LOG).open("a", encoding="utf-8") as f:
+            f.write(f"{datetime.now().isoformat(timespec='seconds')}\t" + "\t".join(lines) + "\n")
     _write_csv(Path(run_dir) / f"adaptive_{policy.name}.csv", sim)
     _write_csv(Path(run_dir) / "feature_bins.csv", bins)
     (Path(run_dir) / f"summary_adaptive_{policy.name}.md").write_text(report, encoding="utf-8")
