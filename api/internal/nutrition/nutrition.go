@@ -4,10 +4,28 @@
 // 以確保所有營養數值都可被單元測試驗證。
 package nutrition
 
-import "errors"
+import (
+	"errors"
+	"math"
+)
 
-// ErrNegativeAmount 表示攝取量為負數。
-var ErrNegativeAmount = errors.New("nutrition: amount must not be negative")
+var (
+	// ErrNegativeAmount 表示攝取量為負數。
+	ErrNegativeAmount = errors.New("nutrition: amount must not be negative")
+	// ErrInvalidAmount 表示攝取量不是有限數值（NaN 或 ±Inf）。
+	ErrInvalidAmount = errors.New("nutrition: amount must be a finite number")
+)
+
+// checkAmount 檢查攝取量：NaN 與 ±Inf 先擋下（「< 0」對 NaN 為 false，會一路算下去）。
+func checkAmount(v float64) error {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return ErrInvalidAmount
+	}
+	if v < 0 {
+		return ErrNegativeAmount
+	}
+	return nil
+}
 
 // Nutrients 是一組營養素數值。單位：熱量 kcal、鈉 mg，其餘為公克。
 type Nutrients struct {
@@ -51,16 +69,16 @@ func (n Nutrients) Add(o Nutrients) Nutrients {
 
 // FromPer100g 依每 100 公克含量與攝取克數計算實際攝取量（非包裝食物）。
 func FromPer100g(per100g Nutrients, grams float64) (Nutrients, error) {
-	if grams < 0 {
-		return Nutrients{}, ErrNegativeAmount
+	if err := checkAmount(grams); err != nil {
+		return Nutrients{}, err
 	}
 	return per100g.Scale(grams / 100), nil
 }
 
 // FromServings 依每份含量與食用份數計算實際攝取量（包裝食品）。
 func FromServings(perServing Nutrients, servings float64) (Nutrients, error) {
-	if servings < 0 {
-		return Nutrients{}, ErrNegativeAmount
+	if err := checkAmount(servings); err != nil {
+		return Nutrients{}, err
 	}
 	return perServing.Scale(servings), nil
 }

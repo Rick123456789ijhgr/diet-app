@@ -76,11 +76,10 @@ func run(logger *slog.Logger) error {
 	// 其餘路徑交給工作台前端（前端路由一律回 index.html）
 	mux.Handle("/", webui.Handler())
 
-	srv := &http.Server{
-		Addr:              listenAddr(os.Getenv("HOST"), getenv("PORT", "8080"), devTools),
-		Handler:           httpmw.Chain(mux, httpmw.RequestID, httpmw.AccessLog(logger), httpmw.Recover(logger)),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	srv := newHTTPServer(
+		listenAddr(os.Getenv("HOST"), getenv("PORT", "8080"), devTools),
+		httpmw.Chain(mux, httpmw.RequestID, httpmw.AccessLog(logger), httpmw.Recover(logger)),
+	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -131,6 +130,30 @@ func openStorage(logger *slog.Logger) (*pgstore.DB, *objstore.MinIO) {
 		return db, nil
 	}
 	return db, objects
+}
+
+// HTTP 伺服器的逾時。登入與 APP API 不需登入，沒有讀取逾時時，慢速送出本文的連線
+// （slowloris）可以長時間佔住伺服器。
+//   - readTimeout：讀完整個請求（標頭＋本文）的期限；照片上限 31 MB，留給慢速網路足夠時間。
+//     只限制讀取請求：處理時間更長的 SSE 串流不會因此被取消（workbench 的
+//     TestSSEOutlivesServerReadTimeout 守住這一點）。
+//   - idleTimeout：keep-alive 連線閒置多久關閉。
+//
+// 不設 WriteTimeout：SSE 串流可能持續數十分鐘。
+const (
+	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 5 * time.Minute
+	idleTimeout       = 2 * time.Minute
+)
+
+func newHTTPServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		IdleTimeout:       idleTimeout,
+	}
 }
 
 // listenAddr 決定監聽位址。host 未指定時，開啟開發工具就只聽本機（見檔頭 HOST 的說明），否則聽所有網卡。
