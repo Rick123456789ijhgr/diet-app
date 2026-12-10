@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from dietai.label_parsing.ocr import OcrBox
+from dietai.label_parsing.ocr import OcrBox, OcrUnavailableError
 from dietai.preprocess import ops
 from dietai.preprocess.types import Image
 
@@ -54,6 +54,7 @@ class TesseractEngine:
         psm: int = 3,
         tessdata_dir: str | Path | None = None,
         cmd: str | Path | None = None,
+        timeout: float = 0,
     ) -> None:
         import pytesseract  # ocr extra；建構時才匯入
 
@@ -64,6 +65,8 @@ class TesseractEngine:
             pytesseract.pytesseract.tesseract_cmd = str(_WINDOWS_CMD)
         self.lang = lang
         self.psm = psm
+        # 每張影像的秒數上限，0 為不限；逾時由 pytesseract 終止 tesseract 行程
+        self.timeout = timeout
         tessdata = tessdata_dir or os.environ.get("DIETAI_TESSDATA")
         self.tessdata = Path(tessdata).resolve() if tessdata else None
         config = f"--psm {psm}"
@@ -97,9 +100,19 @@ class TesseractEngine:
         ops.validate_image(img)
         # pytesseract 把三通道陣列當成 RGB，BGR 先轉換（灰階不受影響）
         rgb = img[..., ::-1] if img.ndim == 3 else img
-        d = self._tess.image_to_data(
-            rgb, lang=self.lang, config=self.config, output_type=self._tess.Output.DICT
-        )
+        try:
+            d = self._tess.image_to_data(
+                rgb,
+                lang=self.lang,
+                config=self.config,
+                output_type=self._tess.Output.DICT,
+                timeout=self.timeout,
+            )
+        except RuntimeError as exc:
+            # pytesseract 逾時時丟 RuntimeError("Tesseract process timeout")
+            if "timeout" in str(exc).lower():
+                raise OcrUnavailableError(f"Tesseract 超過 {self.timeout:g} 秒沒有完成") from exc
+            raise
         # 依 Tesseract 的（區塊, 段落, 行）把字詞組成一行
         lines: dict[tuple[int, int, int], list[int]] = {}
         for i, text in enumerate(d["text"]):
