@@ -15,7 +15,7 @@ import numpy as np
 import numpy.typing as npt
 
 from dietai import synthetic
-from dietai.preprocess.config import param
+from dietai.preprocess.config import param, param_info
 from dietai.preprocess.ops import rotation_matrix
 from dietai.preprocess.types import Image
 
@@ -200,11 +200,25 @@ class Degradation:
         """是否不做任何退化（只改種子不算）；server 端據此直接回傳原圖，不另存一份。"""
         return self.active_count() == 0
 
+    def moves_pixels(self) -> bool:
+        """是否改變像素位置（geometry 群組：旋轉、曲面、縮小）。
+
+        為 True 時合成影像中與位置有關的真值（四角、盤子位置）不再適用；server 端據此拿掉。
+        依欄位宣告的 ``group`` 判斷，之後新增的幾何退化自動涵蓋。
+        """
+        default = Degradation()
+        return any(getattr(self, f) != getattr(default, f) for f in _GEOMETRY_FIELDS)
+
     def active_count(self) -> int:
         """啟用（非預設值）的退化項目數；種子與手震方向單獨改變時不算。"""
         default = Degradation()
         return sum(getattr(self, f) != getattr(default, f) for f in _EFFECT_FIELDS)
 
+
+# 會改變像素位置的欄位（表單分組為 geometry）
+_GEOMETRY_FIELDS = tuple(
+    name for name, info in param_info(Degradation).items() if info.group == "geometry"
+)
 
 # 會改變影像的欄位（種子與手震方向單獨不改變影像，不算）
 _EFFECT_FIELDS = (
