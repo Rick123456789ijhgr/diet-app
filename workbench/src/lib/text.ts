@@ -29,7 +29,7 @@ export const ERROR_TEXT: Record<string, string> = {
   IMAGE_NOT_FOUND: '找不到暫存影像，正在重新上傳',
   IMAGE_DECODE_FAILED: '無法讀取影像，請確認檔案格式',
   IMAGE_REQUIRED: '請先選擇影像',
-  IMAGE_TOO_LARGE: '影像檔太大（上限 31 MB）',
+  IMAGE_TOO_LARGE: '影像太大（檔案上限 31 MB、像素上限 1 億）',
   SPLIT_LOCKED: '測試集已鎖定，不得讀取',
   AI_UNAVAILABLE: 'Python 服務沒有回應，請確認已用 make workbench 啟動',
   AI_TIMEOUT: 'Python 服務處理逾時',
