@@ -441,3 +441,51 @@ def test_glare_overlay_matches_label_pipeline():
     assert ratio == pytest.approx(full.glare.ratio)
     np.testing.assert_array_equal(overlay, mask_overlay(before, full.glare.mask))
     assert glare_overlay(img, replace(cfg, enable_glare=False)) is None
+
+
+# ---- 開發用設定的工程防護上限（第二輪審查 AI-7） ----
+
+
+@pytest.mark.parametrize("value", [63, 2161, 2_000_000])
+def test_quality_config_blur_short_side_range(value):
+    with pytest.raises(ValueError, match="blur_short_side"):
+        QualityConfig(blur_short_side=value)
+
+
+def test_quality_config_blur_short_side_bounds_accepted():
+    assert QualityConfig(blur_short_side=64).blur_short_side == 64
+    assert QualityConfig(blur_short_side=2160).blur_short_side == 2160
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"rotate_deg": float("nan")},
+        {"blur_sigma": float("nan")},
+        {"gain": float("inf")},
+        {"blur_sigma": 1000.0},
+        {"motion_len": 10_000.0},
+        {"gain": 50.0},
+        {"rotate_deg": 120.0},
+    ],
+)
+def test_degradation_rejects_non_finite_and_out_of_range(kwargs):
+    from dietai.devtools.degradations import Degradation
+
+    with pytest.raises(ValueError, match=next(iter(kwargs))):
+        Degradation(**kwargs)
+
+
+def test_degradation_form_range_matches_validation():
+    # 表單範圍的兩端都必須能建立；種子不受表單上限限制（批次會用到更大的種子）
+    from dietai.devtools.degradations import Degradation
+    from dietai.preprocess.config import param_info
+
+    for name, info in param_info(Degradation).items():
+        if name == "scale":
+            continue  # scale 的下限 0 不含（0 倍沒有意義），另有檢查
+        for bound in (info.min, info.max):
+            if bound is not None:
+                kind = type(getattr(Degradation(), name))
+                Degradation(**{name: kind(bound)})
+    assert Degradation(seed=1_000_000).seed == 1_000_000
