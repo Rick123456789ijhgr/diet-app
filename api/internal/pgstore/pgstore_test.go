@@ -256,7 +256,7 @@ func TestColdstartStore(t *testing.T) {
 	// 修正數值：新增一版，舊版保留
 	revised := fullDraft("0036000291452")
 	revised.Nutrition.Per100.SodiumMg, revised.Nutrition.PerServing.SodiumMg = f(520), f(156)
-	revised.ServingSize = f(30.004) // 捨入後與產品相同：不更新份量
+	revised.ServingSize = f(30) // 與產品相同：不更新份量（草稿最多兩位小數，不會有捨入差異）
 	_, _ = svc.SaveDraft(ctx, second.ID, revised, "")
 	_, p, err := svc.Confirm(ctx, user.ID, second.ID, coldstart.ConfirmRequest{Mode: coldstart.ModeReviseNutrition, ProductID: product.ID}, "")
 	if err != nil || *p.Nutrition[coldstart.Per100].Values.SodiumMg != 520 || len(p.Images) != 6 {
@@ -317,7 +317,8 @@ func TestColdstartConcurrentReviseSameProduct(t *testing.T) {
 	for i := range subs {
 		d := fullDraft("036000291452")
 		d.Nutrition.Per100.SodiumMg = f(float64(500 + i))
-		d.Nutrition.PerServing.SodiumMg = f(float64(500+i) * 0.3)
+		// 先乘再除：(500+i)*0.3 會有浮點誤差（例如 150.29999999999998），超過兩位小數會被草稿驗證拒絕
+		d.Nutrition.PerServing.SodiumMg = f(float64((500+i)*3) / 10)
 		subs[i] = ready(d)
 	}
 	errs := make(chan error, n)
