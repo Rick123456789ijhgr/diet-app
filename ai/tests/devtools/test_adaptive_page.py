@@ -96,3 +96,32 @@ def test_policy_with_missing_methods_reports_error(methods_run, monkeypatch, tmp
 def test_test_split_is_locked(tmp_path):
     with pytest.raises(SplitLockedError):
         e1.run_json(str(tmp_path / "splits" / "test" / "run"))
+
+
+def test_test_split_rows_are_aggregated_but_not_listed(methods_run, tmp_path):
+    """含測試集的執行：測試集的變體計入彙整，但不列出逐張明細（規則 7）。"""
+    import csv
+    import shutil
+
+    run = tmp_path / "runs" / methods_run.name
+    shutil.copytree(methods_run, run)
+    path = run / "methods.csv"
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        fields = list(reader.fieldnames or ())
+        rows = list(reader)
+    locked_id = rows[0]["id"]
+    for r in rows:
+        if r["id"] == locked_id:
+            r["split"] = "test"
+    with path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    (arm,) = e1.run_json(str(run))["arms"]
+    policy = next(p for p in arm["policies"] if p["name"] == "r0_default")
+    assert policy["locked_variants"] == 1
+    assert locked_id not in {v["id"] for v in policy["variants"]}
+    # 彙整（plans）仍含測試集的變體
+    assert sum(p["count"] for p in policy["plans"]) == len(policy["variants"]) + 1

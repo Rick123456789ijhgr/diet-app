@@ -352,3 +352,41 @@ def test_tolerance_param_rejects_out_of_range(tol):
     with pytest.raises(SceneError) as info:
         sweep.tolerance_param({"tol": tol})
     assert info.value.field == "tol"
+
+
+def test_e1_run_lists_only_dev_failures(tmp_path):
+    """含測試集的執行：測試集的失敗只計入彙整與 locked_failures，不列逐張明細與嘗試紀錄。"""
+    import csv
+    import json
+
+    from dietai.evaluation.barcode import ATTEMPT_COLUMNS, RESULT_COLUMNS
+
+    run = tmp_path / "runs" / "20261210-000000_formal"
+    run.mkdir(parents=True)
+    meta = {"manifest": {"items": 3, "include_test": True, "tag_columns": []}, "arms": []}
+    (run / "run.json").write_text(json.dumps(meta), encoding="utf-8")
+    base = dict.fromkeys(RESULT_COLUMNS, "")
+    rows = [
+        {**base, "id": "d1", "image": "dev/d1.png", "arm": "a0", "split": "dev",
+         "truth": "4710000000001", "outcome": "missed"},
+        {**base, "id": "t1", "image": "x/t1.png", "arm": "a0", "split": "test",
+         "truth": "4710000000002", "outcome": "missed"},
+        {**base, "id": "t2", "image": "data/splits/test/t2.png", "arm": "a0", "split": "",
+         "truth": "4710000000003", "outcome": "misread"},
+    ]  # fmt: skip
+    with (run / "results.csv").open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=RESULT_COLUMNS)
+        w.writeheader()
+        w.writerows(rows)
+    with (run / "attempts.csv").open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=ATTEMPT_COLUMNS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows({"id": i, "arm": "a0"} for i in ("d1", "t1", "t2"))
+
+    data = e1.run_json(str(run))
+    assert [f["id"] for f in data["failures"]] == ["d1"]
+    assert data["locked_failures"] == 2
+    assert {a["id"] for a in data["attempts"]} == {"d1"}
+    # 彙整仍含全部 3 張
+    (overall,) = data["overall"]["a0"]
+    assert overall["n"] == 3

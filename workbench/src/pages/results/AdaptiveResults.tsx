@@ -77,6 +77,8 @@ interface Policy {
   plans?: { plan: string; count: number }[]
   variants?: Variant[]
   truncated?: boolean
+  /** 測試集的變體數：只計入彙整數字，不列逐張明細（測試集鎖定，規則 7） */
+  locked_variants?: number
 }
 
 /** 依量測值四分位分組的各方法成功率（dietai.evaluation.feature_bins）；方法代碼為鍵。 */
@@ -476,6 +478,11 @@ function VariantsView({ data, policy }: { data: AdaptiveRun; policy: Policy }) {
     <>
       {policy.truncated && (
         <p className="text-muted px-1 pb-2 text-xs">變體太多，只顯示前 {variants.length} 筆。</p>
+      )}
+      {!!policy.locked_variants && (
+        <p className="text-muted px-1 pb-2 text-xs">
+          測試集的 {policy.locked_variants} 筆已鎖定：只計入彙整數字，不列逐張明細。
+        </p>
       )}
       <DataTable
         label="各影像在策略下的結果"

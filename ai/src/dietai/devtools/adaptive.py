@@ -113,6 +113,8 @@ def _policy_json(
         for rule, c in zip(head["rules"], coverage, strict=True)
     ]
     plans = Counter(str(r["plan"]) for r in sim)
+    # 逐張明細（含品質量測值）只列 dev 的變體；測試集只計入彙整數字（規則 7）
+    visible = [r for r in sim if not is_test_row(r)]
     variants = [
         {
             **{
@@ -132,7 +134,7 @@ def _policy_json(
             **{t: r.get(t, "") for t in tags},
             **{f: features[r["id"]][f] for f in FEATURE_NAMES},
         }
-        for r in sim[:MAX_VARIANTS]
+        for r in visible[:MAX_VARIANTS]
     ]
     return {
         **head,
@@ -141,7 +143,8 @@ def _policy_json(
         "timing": _timing(compared),
         "plans": [{"plan": p, "count": n} for p, n in plans.most_common()],
         "variants": variants,
-        "truncated": len(sim) > MAX_VARIANTS,
+        "truncated": len(visible) > MAX_VARIANTS,
+        "locked_variants": len(sim) - len(visible),
     }
 
 

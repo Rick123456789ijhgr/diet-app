@@ -1,10 +1,11 @@
 // 階段 3 的頁面：多張測試（參數掃描、資料夾批次）、實驗結果（E1、自適應策略）（後端為 src/test/server.ts 的假實作，批次與 E1 以 SSE 回應）。
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { renderAt } from '@/test/render'
-import { requests } from '@/test/server'
+import { e1Run, requests, server } from '@/test/server'
 
 const WAIT = { timeout: 3000 }
 
@@ -284,6 +285,23 @@ describe('實驗結果・E1', () => {
 })
 
 describe('實驗結果・E1的邊界情況', () => {
+  it('含測試集的執行：顯示鎖定說明與測試集被鎖住的失敗筆數', async () => {
+    server.use(
+      http.get('*/workbench/v1/dev/e1/runs/:id', () =>
+        HttpResponse.json({
+          ...e1Run,
+          meta: { ...e1Run.meta, include_test: true },
+          locked_failures: 3,
+        }),
+      ),
+    )
+    const user = userEvent.setup()
+    renderAt('/m1/results/e1')
+    expect(await screen.findByText(/測試集只顯示彙整數字/, {}, WAIT)).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: /失敗影像/ }))
+    expect(screen.getByText(/測試集的 3 筆失敗已鎖定/)).toBeInTheDocument()
+  })
+
   it('剛輸入資料夾就按快速執行時，帶的是輸入框目前的資料夾', async () => {
     const user = userEvent.setup()
     renderAt('/m1/results/e1')
