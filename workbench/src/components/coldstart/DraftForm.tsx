@@ -41,7 +41,7 @@ export function DraftForm({
   decodedBarcodes: string[]
 }) {
   const problem = (path: string): string | undefined => {
-    if (invalid.includes(path)) return '不是合法的數字'
+    if (invalid.includes(path)) return '須為 0 以上的數字，最多兩位小數'
     if (inMissing(missing, path) && fieldEmpty(form, path)) return '必填'
     return undefined
   }

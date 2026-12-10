@@ -70,12 +70,15 @@ export function draftToForm(draft: Draft): FormValues {
   }
 }
 
-/** 把輸入字串轉成數字；空白回 undefined，無法辨識回 NaN。 */
+/**
+ * 把輸入字串轉成數字；空白回 undefined，無法辨識回 NaN。
+ * 與後端一致：不收負數，最多兩位小數（資料庫為 NUMERIC(10,2)，不替人捨入，看到的就是要存的值）。
+ */
 export function parseNumber(text: string): number | undefined {
   const t = text.trim()
   if (t === '') return undefined
-  // 只接受一般的十進位寫法（例如 12、0.5、.5），不接受 1e3、0x10 等
-  if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t)) return Number.NaN
+  // 只接受一般的十進位寫法（例如 12、0.5、.5、12.），不接受 1e3、0x10、負數等
+  if (!/^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(t)) return Number.NaN
   return Number(t)
 }
 
