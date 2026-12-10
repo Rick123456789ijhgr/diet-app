@@ -102,8 +102,13 @@ export interface paths {
         /**
          * 上傳照片（重傳同一種會取代）
          * @description Go 把原檔存進 MinIO，再呼叫 Python 前處理：front → 品質檢查；barcode → 品質檢查＋條碼解碼；
-         *     label → 品質檢查＋營養標示前處理。前處理失敗（例如 Python 未啟動）時照片仍會保存，摘要的 error 說明原因。
-         *     條碼照片解出唯一的條碼、且草稿尚未填條碼時，預先填入草稿（仍須人確認）。
+         *     label → 品質檢查＋營養標示前處理＋營養標示讀取（OCR）。前處理失敗（例如 Python 未啟動）時照片仍會保存，
+         *     摘要的 error 說明原因。
+         *     預填（仍須人確認）：
+         *     - 條碼照片解出唯一的條碼、且草稿尚未填條碼時，填入條碼。
+         *     - 營養標示照片讀到已確定欄基準的數值時，只填入草稿的空欄位（人已輸入的值不覆蓋）；
+         *       單位不符、超過兩位小數或為負的讀值不填。草稿已有單位而標示的每 100 欄或份量單位不同時，
+         *       每 100 的數值與份量不填。content_unit 空著時依標示填 g 或 ml。
          */
         put: operations["uploadSubmissionImage"];
         post?: never;
@@ -1269,7 +1274,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description 上傳檔案超過 32 MB（IMAGE_TOO_LARGE） */
+        /** @description 上傳檔案超過 31 MB（IMAGE_TOO_LARGE）；冷啟動照片另限 1 億像素 */
         TooLarge: {
             headers: {
                 [name: string]: unknown;
