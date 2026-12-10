@@ -129,6 +129,10 @@ func NewHTTPHandler(svc *Service, opts Options) http.Handler {
 				return
 			}
 		}
+		if crossSite(r) {
+			writeError(w, errCrossSite)
+			return
+		}
 		if !allowedBodyType(r) {
 			writeError(w, &Error{http.StatusBadRequest, "INVALID_REQUEST",
 				"有本文的請求，Content-Type 必須是 application/json 或 multipart/form-data", ""})
