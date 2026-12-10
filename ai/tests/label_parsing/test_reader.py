@@ -3,7 +3,7 @@ from decimal import Decimal
 import numpy as np
 import pytest
 
-from dietai.devtools.configs import config_from_override
+from dietai.devtools.configs import ConfigError, config_from_override
 from dietai.label_parsing import (
     LabelReadConfig,
     LabelReadWarning,
@@ -218,6 +218,41 @@ def test_config_from_json_override():
         LabelReadConfig(line_overlap=0)
     with pytest.raises(ValueError, match="atwater_rel_tol"):
         LabelReadConfig(atwater_rel_tol=-0.1)
+
+
+@pytest.mark.parametrize(
+    ("override", "field"),
+    [
+        # NaN 會讓 Atwater 檢查永遠不過、Infinity 永遠通過，等於關掉一致性檢查
+        ({"atwater_abs_tol": float("nan")}, "atwater_abs_tol"),
+        ({"atwater_rel_tol": float("inf")}, "atwater_rel_tol"),
+        ({"serving_rel_tol": float("nan")}, "serving_rel_tol"),
+        ({"line_overlap": float("nan")}, "line_overlap"),
+        # 巢狀的前處理設定也逐欄檢查型別與範圍，錯誤欄位帶 preprocess. 前綴
+        ({"preprocess": {"enable_rectify": "no"}}, "preprocess.enable_rectify"),
+        ({"preprocess": {"clahe_tile": 8.5}}, "preprocess.clahe_tile"),
+        ({"preprocess": {"clahe_tile": True}}, "preprocess.clahe_tile"),
+        ({"preprocess": {"clahe_clip": float("nan")}}, "preprocess.clahe_clip"),
+        ({"preprocess": {"no_such_field": 1}}, "preprocess.no_such_field"),
+        ({"preprocess": None}, "preprocess"),
+        ({"preprocess": []}, "preprocess"),
+    ],
+)
+def test_config_override_rejects_invalid_values(override, field):
+    with pytest.raises(ConfigError) as info:
+        config_from_override(LabelReadConfig, override)
+    assert info.value.field == field
+
+
+def test_config_rejects_non_finite_and_bad_preprocess_when_built_directly():
+    with pytest.raises(ValueError, match="atwater_abs_tol"):
+        LabelReadConfig(atwater_abs_tol=float("nan"))
+    with pytest.raises(TypeError, match="preprocess"):
+        LabelReadConfig(preprocess=None)  # type: ignore[arg-type]
+    # 程式直接以字典建構仍可用（研究腳本的退路）
+    assert LabelReadConfig(preprocess={"enable_rectify": False}).preprocess == LabelConfig(  # type: ignore[arg-type]
+        enable_rectify=False
+    )
 
 
 def test_synthetic_label_has_both_columns():
