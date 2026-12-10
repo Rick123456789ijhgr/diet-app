@@ -167,6 +167,8 @@ export function LabelReadTask({
           const fields = [
             ...new Set([...r.cells.map((c) => c.field), ...r.fields.map((f) => f.field)]),
           ].sort(byFieldOrder)
+          // 真值沒有任何欄位（total 為 0）時不算比例、也不判定通過，顯示「—」
+          const scored = r.truth && r.truth.total > 0 ? r.truth : null
           const readout = (
             <>
               <StatusCard
@@ -196,13 +198,11 @@ export function LabelReadTask({
                   />
                   <Metric
                     label="欄位正確"
-                    value={r.truth ? `${r.truth.correct} / ${r.truth.total}` : '—'}
+                    value={scored ? `${scored.correct} / ${scored.total}` : '—'}
                     delta={
-                      r.truth
-                        ? `${((r.truth.correct / r.truth.total) * 100).toFixed(0)}%`
-                        : undefined
+                      scored ? `${((scored.correct / scored.total) * 100).toFixed(0)}%` : undefined
                     }
-                    good={r.truth ? r.truth.correct === r.truth.total : undefined}
+                    good={scored ? scored.correct === scored.total : undefined}
                     help="與合成影像欄位真值逐格比對（判定與 E2 相同：數值與單位都要對）；上傳照片沒有真值。"
                   />
                   <Metric

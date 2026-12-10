@@ -65,6 +65,46 @@ describe('條碼頁', () => {
     )
   })
 
+  it('選了後面的嘗試後改參數讓嘗試變少，送出的序號夾在範圍內（M1 D13）', async () => {
+    const { http, HttpResponse } = await import('msw')
+    const { server } = await import('@/test/server')
+    server.use(
+      http.post('*/workbench/v1/dev/barcode', async ({ request }) => {
+        const body = (await request.clone().json()) as { ladder?: { scales?: number[] } }
+        // 改了倍率後只剩一次嘗試
+        if (!body.ladder?.scales) return undefined
+        return HttpResponse.json({
+          success: false,
+          success_index: -1,
+          hits: [],
+          attempts: [
+            { rung: 'raw', params: {}, elapsed_ms: 1, hits: [], rejected: [], skipped: false },
+          ],
+          warnings: ['BARCODE_NOT_FOUND'],
+          steps: [],
+        })
+      }),
+    )
+    const user = userEvent.setup()
+    renderAt('/m1/inspect/barcode')
+    await screen.findByText('解碼成功', {}, WAIT)
+    await user.click(screen.getByRole('radio', { name: /各階影像/ }))
+    await user.selectOptions(screen.getByLabelText('嘗試'), '1')
+    await user.click(screen.getByRole('button', { name: /商品條碼參數/ }))
+    await user.click(screen.getByRole('button', { name: /^×2/ }))
+    await waitFor(
+      () =>
+        expect(bodies('/workbench/v1/dev/views')).toContainEqual(
+          expect.objectContaining({ config: { ladder: { scales: [0.5] }, index: 0 } }),
+        ),
+      WAIT,
+    )
+    expect(bodies('/workbench/v1/dev/views')).not.toContainEqual(
+      expect.objectContaining({ config: { ladder: { scales: [0.5] }, index: 1 } }),
+    )
+    expect(within(screen.getByLabelText('嘗試')).getAllByRole('option')).toHaveLength(1)
+  })
+
   it('電子發票模式顯示左右碼與原始位元組', async () => {
     const user = userEvent.setup()
     renderAt('/m1/inspect/barcode')
@@ -122,6 +162,47 @@ describe('影像與結果配對（條碼、食物）', () => {
     await user.clear(sigma)
     await user.type(sigma, '4')
     expect(await screen.findByText(/只用原圖：…/, {}, WAIT)).toBeInTheDocument()
+  })
+
+  it('條碼：換圖後新結果尚未回來時，各階影像仍用舊影像與舊的嘗試選單（M1 D13）', async () => {
+    const { http, delay } = await import('msw')
+    const { server } = await import('@/test/server')
+    server.use(
+      http.post('*/workbench/v1/dev/barcode', async ({ request }) => {
+        const body = (await request.clone().json()) as { image_id: string }
+        // 新影像的主結果一直不回來；延遲的請求不會走到預設處理器，要自己記下
+        if (body.image_id.endsWith('-deg')) {
+          requests.push({ path: new URL(request.url).pathname, body })
+          await delay('infinite')
+        }
+        return undefined
+      }),
+    )
+    const user = userEvent.setup()
+    renderAt('/m1/inspect/barcode')
+    await screen.findByText('解碼成功', {}, WAIT)
+    await user.click(screen.getByRole('radio', { name: /各階影像/ }))
+    expect(await screen.findByAltText('送進解碼器的影像版本', {}, WAIT)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '加入模糊 σ' }))
+    const sigma = screen.getByLabelText('模糊 σ', { selector: 'input' })
+    await user.clear(sigma)
+    await user.type(sigma, '4')
+    await waitFor(
+      () =>
+        expect(
+          bodies('/workbench/v1/dev/barcode').some((b) =>
+            (b as { image_id: string }).image_id.endsWith('-deg'),
+          ),
+        ).toBe(true),
+      WAIT,
+    )
+    // 選單仍是舊影像的兩次嘗試；各階影像不拿舊的序號去向新影像要
+    expect(within(screen.getByLabelText('嘗試')).getAllByRole('option')).toHaveLength(2)
+    expect(
+      bodies('/workbench/v1/dev/views').some((b) =>
+        (b as { image_id: string }).image_id.endsWith('-deg'),
+      ),
+    ).toBe(false)
   })
 
   it('食物：換圖後盤緣試算尚未回來時，不把舊影像的橢圓疊到新影像', async () => {
@@ -236,6 +317,7 @@ describe('標示讀取頁', () => {
     expect(await screen.findByText('讀到 3 格', {}, WAIT)).toBeInTheDocument()
     expect(screen.getByText('每份、每 100 公克')).toBeInTheDocument()
     expect(screen.getByText('1 / 2')).toBeInTheDocument()
+    expect(screen.getByText('50%')).toBeInTheDocument()
     // 欄位表：列為欄位、欄為欄基準；表頭欄位只放在第一欄
     const fields = screen.getByRole('table', { name: '讀到的欄位' })
     const protein = within(fields).getByText('蛋白質').closest('tr')!
@@ -253,6 +335,24 @@ describe('標示讀取頁', () => {
     expect(screen.getByRole('list', { name: 'OCR 文字行' })).toHaveTextContent(
       '蛋白質 2.1 公克 7.0 公克',
     )
+  })
+
+  it('真值沒有任何欄位（total 為 0）時顯示「—」，不顯示 NaN% 也不判定通過', async () => {
+    const { http, HttpResponse } = await import('msw')
+    const { server, labelReadResponse } = await import('@/test/server')
+    server.use(
+      http.post('*/workbench/v1/dev/label-read', () =>
+        HttpResponse.json({
+          ...labelReadResponse(),
+          truth: { columns: [], correct: 0, total: 0, cells: [] },
+        }),
+      ),
+    )
+    renderAt('/m1/inspect/label_read')
+    await screen.findByText('讀到 3 格', {}, WAIT)
+    expect(screen.getByText('欄位正確').nextElementSibling).toHaveTextContent('—')
+    expect(screen.queryByText(/NaN/)).not.toBeInTheDocument()
+    expect(screen.queryByText('0 / 0')).not.toBeInTheDocument()
   })
 
   it('前處理參數與營養標示任務共用，以巢狀的 preprocess 送出', async () => {

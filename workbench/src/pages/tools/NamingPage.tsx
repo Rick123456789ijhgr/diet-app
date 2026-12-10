@@ -64,9 +64,9 @@ const STATUS: Record<NamingItem['status'], { text: string; tone: 'primary' | 'mu
 const fieldClass =
   'border-card-border bg-card focus-visible:border-primary h-8 rounded-md border px-2.5 text-sm focus-visible:outline-none aria-[invalid=true]:border-danger'
 
-const preview = (o: Options) =>
+const preview = (o: Options, signal?: AbortSignal) =>
   unwrap(
-    api.POST('/workbench/v1/dev/image-naming/preview', { body: o }),
+    api.POST('/workbench/v1/dev/image-naming/preview', { body: o, signal }),
   ) as Promise<unknown> as Promise<NamingResult>
 
 export function NamingPage() {
@@ -97,7 +97,7 @@ export function NamingPage() {
   const key = ['image-naming', submitted] as const
   const query = useQuery({
     queryKey: key,
-    queryFn: () => preview(submitted!),
+    queryFn: ({ signal }) => preview(submitted!, signal),
     enabled: submitted !== null,
     retry: false,
   })
