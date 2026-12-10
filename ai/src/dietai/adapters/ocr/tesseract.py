@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,26 @@ from dietai.preprocess.types import Image
 
 # Windows 上 UB Mannheim 安裝程式的預設位置；tesseract 不在 PATH 時使用
 _WINDOWS_CMD = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
+
+
+def tessdata_from_list_langs(output: str) -> Path | None:
+    """從 ``tesseract --list-langs`` 的輸出取出語言包資料夾。
+
+    輸出第一行為 ``List of available languages in "C:\\…\\tessdata/" (3):``；找不到時回傳 ``None``。
+    """
+    m = re.search(r'languages in "([^"]+)"', output)
+    return Path(m.group(1)) if m else None
+
+
+def _default_tessdata(cmd: str) -> Path | None:
+    """未指定 tessdata 時，tesseract 實際使用的語言包資料夾；查不到時回傳 ``None``。"""
+    try:
+        done = subprocess.run(
+            [cmd, "--list-langs"], capture_output=True, text=True, timeout=30, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return tessdata_from_list_langs(done.stdout + done.stderr)
 
 
 class TesseractEngine:
@@ -51,16 +73,21 @@ class TesseractEngine:
                 raise ValueError(f"tessdata 路徑不得含空白：{self.tessdata}")
             config = f"--tessdata-dir {self.tessdata.as_posix()} {config}"
         self.config = config
+        # 語言包的雜湊寫進名稱：未指定資料夾時找出 tesseract 預設使用的資料夾，
+        # 系統更新語言包後快取才會失效
+        self._langpack_dir = self.tessdata or _default_tessdata(
+            str(pytesseract.pytesseract.tesseract_cmd)
+        )
         version = pytesseract.get_tesseract_version()
         self.name = f"tesseract {version}|lang={lang}|psm={psm}|{self._langpacks()}"
 
     def _langpacks(self) -> str:
-        """各語言包的 sha256 前 12 碼；未指定資料夾時寫 ``tessdata=default``。"""
-        if self.tessdata is None:
+        """各語言包的 sha256 前 12 碼；查不到語言包資料夾時寫 ``tessdata=default``。"""
+        if self._langpack_dir is None:
             return "tessdata=default"
         parts = []
         for code in self.lang.split("+"):
-            path = self.tessdata / f"{code}.traineddata"
+            path = self._langpack_dir / f"{code}.traineddata"
             if not path.is_file():
                 raise FileNotFoundError(f"找不到語言包：{path}")
             parts.append(f"{code}={hashlib.sha256(path.read_bytes()).hexdigest()[:12]}")
