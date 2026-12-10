@@ -155,6 +155,40 @@ describe('影像與結果配對（條碼、食物）', () => {
       ),
     ).toBe(true)
   })
+
+  it('食物：換圖後前景遮罩尚未回來時顯示載入中，不沿用舊影像的遮罩', async () => {
+    const { http, delay } = await import('msw')
+    const { server } = await import('@/test/server')
+    server.use(
+      http.post('*/workbench/v1/dev/views', async ({ request }) => {
+        const body = (await request.clone().json()) as { image_id: string }
+        if (body.image_id.includes('seed1')) {
+          // 延遲的請求不會走到預設處理器，要自己記下
+          requests.push({ path: new URL(request.url).pathname, body })
+          await delay('infinite')
+        }
+        return undefined
+      }),
+    )
+    const user = userEvent.setup()
+    renderAt('/m1/inspect/food')
+    await screen.findByText('處理完成', {}, WAIT)
+    await user.click(screen.getByRole('radio', { name: /前景遮罩/ }))
+    expect(await screen.findByAltText('切菜用的前景遮罩', {}, WAIT)).toBeInTheDocument()
+    await user.clear(screen.getByLabelText('種子'))
+    await user.type(screen.getByLabelText('種子'), '1')
+    await waitFor(
+      () =>
+        expect(
+          bodies('/workbench/v1/dev/views').some((b) =>
+            (b as { image_id: string }).image_id.includes('seed1'),
+          ),
+        ).toBe(true),
+      WAIT,
+    )
+    expect(screen.queryByAltText('切菜用的前景遮罩')).not.toBeInTheDocument()
+    expect(screen.getByText('載入中…')).toBeInTheDocument()
+  })
 })
 
 describe('營養標示頁', () => {

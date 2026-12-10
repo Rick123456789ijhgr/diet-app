@@ -84,8 +84,11 @@ export function ResultStep({
           signal,
         }),
       ) as Promise<unknown> as Promise<Run>,
-    // 換準則時保留上一份結果，避免畫面閃成「載入中」
-    placeholderData: (prev) => prev,
+    // 只在換準則時保留上一份結果，避免畫面閃成「載入中」；
+    // 換結果資料夾或換執行時不沿用，以免把上一次執行的結論顯示成這一次的
+    // （queryKey[1]、[2] 即上面查詢鍵中的 root、runName）
+    placeholderData: (prev, prevQuery) =>
+      prevQuery?.queryKey[1] === root && prevQuery?.queryKey[2] === runName ? prev : undefined,
   })
 
   // 確認真值：回應即更新後的結果，直接寫回快取；其他準則下的快取一併失效
