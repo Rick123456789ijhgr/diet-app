@@ -60,6 +60,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProductNotFoundError"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/DbUnavailable"
   /invoices/parse:
     post:
       operationId: parseInvoice
@@ -67,6 +71,9 @@ paths:
       description: |
         APP 即時掃到左右兩碼後送出原始字串，Go 依財政部電子發票證明聯二維條碼規格解析表頭與品項。
         只解析、不儲存；品項不對應到產品（模組三）。
+
+        **尚未實作**（模組二 Phase 3，可能取消）：目前一律回 501 NOT_IMPLEMENTED，
+        200 與 400 的內容是預定的設計。
       tags: [invoice]
       requestBody:
         required: true
@@ -84,7 +91,22 @@ paths:
         "400":
           description: |
             無法解析：INVOICE_LEFT_MISSING（缺左碼或左右顛倒）、INVOICE_FORMAT（欄位長度或格式錯誤）、
-            INVOICE_ENCODING（品項無法依編碼參數解碼）；`field` 為 left 或 right
+            INVOICE_ENCODING（品項無法依編碼參數解碼）；`field` 為 left 或 right。
+            請求本文不是合法 JSON 時為 INVALID_REQUEST
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: 請求本文超過 64 KB（REQUEST_TOO_LARGE）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "501":
+          description: 尚未實作（NOT_IMPLEMENTED）
           content:
             application/json:
               schema:
@@ -97,6 +119,19 @@ tags:
   - name: invoice
     description: 電子發票（模組二）
 components:
+  responses:
+    Internal:
+      description: 未預期的伺服器錯誤（INTERNAL）；訊息固定，不含內部錯誤原文
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    DbUnavailable:
+      description: 資料庫未設定或無法連線（DB_UNAVAILABLE）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
   schemas:
     Error:
       type: object

@@ -194,6 +194,12 @@ type ProductNotFoundError struct {
 // SignedDecimal 可為負的十進位數字字串（發票的折扣品項單價為負）
 type SignedDecimal = string
 
+// DbUnavailable defines model for DbUnavailable.
+type DbUnavailable = Error
+
+// Internal defines model for Internal.
+type Internal = Error
+
 // ParseInvoiceJSONRequestBody defines body for ParseInvoice for application/json ContentType.
 type ParseInvoiceJSONRequestBody = InvoiceParseRequest
 
@@ -400,6 +406,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	return m
 }
 
+type DbUnavailableJSONResponse Error
+
+type InternalJSONResponse Error
+
 type GetHealthRequestObject struct {
 }
 
@@ -454,6 +464,48 @@ func (response ParseInvoice400JSONResponse) VisitParseInvoiceResponse(w http.Res
 	return err
 }
 
+type ParseInvoice413JSONResponse Error
+
+func (response ParseInvoice413JSONResponse) VisitParseInvoiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ParseInvoice500JSONResponse struct{ InternalJSONResponse }
+
+func (response ParseInvoice500JSONResponse) VisitParseInvoiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ParseInvoice501JSONResponse Error
+
+func (response ParseInvoice501JSONResponse) VisitParseInvoiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(501)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetProductByBarcodeRequestObject struct {
 	Code string `json:"code"`
 }
@@ -500,6 +552,34 @@ func (response GetProductByBarcode404JSONResponse) VisitGetProductByBarcodeRespo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProductByBarcode500JSONResponse struct{ InternalJSONResponse }
+
+func (response GetProductByBarcode500JSONResponse) VisitGetProductByBarcodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProductByBarcode503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response GetProductByBarcode503JSONResponse) VisitGetProductByBarcodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
