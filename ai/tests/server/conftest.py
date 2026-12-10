@@ -15,8 +15,16 @@ from dietai.server.app import create_server
 
 
 class RunningServer:
-    def __init__(self, dev_tools: bool, ocr: Any = None, ocr_error: str = "OCR 引擎未設定") -> None:
+    def __init__(
+        self,
+        dev_tools: bool,
+        ocr: Any = None,
+        ocr_error: str = "OCR 引擎未設定",
+        test_split_roots: tuple[Any, ...] = (),
+    ) -> None:
         self.ocr = ocr
+        # 預設不掃任何資料夾，測試不受本機 research/data 影響
+        self.test_split_roots = test_split_roots
         self.ocr_error = ocr_error
         self.store = ImageStore(max_items=16) if dev_tools else None
         self._loop = asyncio.new_event_loop()
@@ -35,7 +43,9 @@ class RunningServer:
         self._loop.run_forever()
 
     async def _start(self, dev_tools: bool) -> None:
-        self.server = await create_server(dev_tools, self.store, self.ocr, self.ocr_error)
+        self.server = await create_server(
+            dev_tools, self.store, self.ocr, self.ocr_error, self.test_split_roots
+        )
         self.port = self.server.add_insecure_port("127.0.0.1:0")
         await self.server.start()
 

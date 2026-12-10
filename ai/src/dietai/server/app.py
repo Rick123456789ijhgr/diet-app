@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from pathlib import Path
+
 import grpc
 from grpc_health.v1 import health, health_pb2, health_pb2_grpc
 
+from dietai.devtools.split_guard import DEFAULT_ROOTS, TestSplitHashes
 from dietai.devtools.store import ImageStore
 from dietai.label_parsing.ocr import OcrEngine
 from dietai.server.label import LabelServicer
@@ -33,12 +37,14 @@ async def create_server(
     store: ImageStore | None = None,
     ocr: OcrEngine | None = None,
     ocr_error: str = "OCR 引擎未設定",
+    test_split_roots: Sequence[Path] = DEFAULT_ROOTS,
 ) -> grpc.aio.Server:
     """建立（尚未綁定位址、尚未啟動的）伺服器；須在事件迴圈中呼叫。
 
     ``dev_tools`` 為真時才註冊 ``WorkbenchService``，並建立暫存區供各服務共用。
     ``ocr`` 為 ``LabelService`` 使用的引擎（須可多執行緒共用）；為 ``None`` 時服務仍註冊，
     但 ``ParseLabel`` 回傳 ``OCR_UNAVAILABLE``（原因為 ``ocr_error``）。
+    ``test_split_roots`` 為上傳內容比對測試集照片時掃描的資料根目錄（``devtools.split_guard``）。
     """
     # 收、送兩個方向都放寬：上傳照片原檔與回傳中間結果影像都可能超過預設上限
     server = grpc.aio.server(
@@ -61,7 +67,7 @@ async def create_server(
     if dev_tools:
         assert store is not None
         workbench_pb2_grpc.add_WorkbenchServiceServicer_to_server(
-            WorkbenchServicer(store, label), server
+            WorkbenchServicer(store, label, TestSplitHashes(test_split_roots)), server
         )
         serving.append(WORKBENCH_SERVICE)
 
