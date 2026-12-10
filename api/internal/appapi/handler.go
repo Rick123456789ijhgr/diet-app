@@ -29,6 +29,10 @@ type Options struct {
 	Logger  *slog.Logger
 }
 
+// MaxBodyBytes 是 APP API 請求本文的上限。目前唯一有本文的端點是發票解析（兩段 QR 字串，各數百位元組），
+// 64 KiB 已足夠；超過時回 413 REQUEST_TOO_LARGE，不把整個本文讀進記憶體（這些端點不需登入）。
+const MaxBodyBytes = 64 << 10
+
 // Register 把 APP API 的路由註冊到 mux（含 GET /healthz）。
 func Register(mux *http.ServeMux, opts Options) {
 	logger := opts.Logger
@@ -38,7 +42,7 @@ func Register(mux *http.ServeMux, opts Options) {
 	h := &handler{barcode: opts.Barcode}
 	strict := api.NewStrictHandlerWithOptions(h, nil, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			writeError(w, &Error{http.StatusBadRequest, "INVALID_REQUEST", err.Error(), ""})
+			writeError(w, requestError(err))
 		},
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			e := toError(err)
@@ -50,7 +54,8 @@ func Register(mux *http.ServeMux, opts Options) {
 		},
 	})
 	api.HandlerWithOptions(strict, api.StdHTTPServerOptions{
-		BaseRouter: mux,
+		BaseRouter:  mux,
+		Middlewares: []api.MiddlewareFunc{limitBody},
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			writeError(w, &Error{http.StatusBadRequest, "INVALID_REQUEST", err.Error(), ""})
 		},
@@ -165,6 +170,26 @@ var (
 	errDBUnavailable  = &Error{http.StatusServiceUnavailable, codeDBUnavailable, "伺服器沒有設定資料庫（DATABASE_URL）", ""}
 	errNotImplemented = &Error{http.StatusNotImplemented, codeNotImplemented, "尚未實作", ""}
 )
+
+// limitBody 以 http.MaxBytesReader 限制請求本文為 MaxBodyBytes；讀到上限時解碼失敗，經 requestError 轉成 413。
+func limitBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.Body != http.NoBody {
+			r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requestError 把讀取請求本文的錯誤轉成 *Error：超過本文上限為 413 REQUEST_TOO_LARGE，其餘為 400 INVALID_REQUEST。
+func requestError(err error) *Error {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return &Error{http.StatusRequestEntityTooLarge, "REQUEST_TOO_LARGE",
+			fmt.Sprintf("請求本文超過 %d 位元組", tooLarge.Limit), ""}
+	}
+	return &Error{http.StatusBadRequest, "INVALID_REQUEST", err.Error(), ""}
+}
 
 // toError：已是 *Error 原樣採用；其他（資料庫錯誤等）一律 500，不把內部訊息回給用戶端。
 func toError(err error) *Error {
