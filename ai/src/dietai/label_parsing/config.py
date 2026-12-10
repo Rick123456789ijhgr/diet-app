@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from dietai.preprocess.config import LabelConfig, param
+from dietai.preprocess.config import LabelConfig, check_finite, param
 
 
 @dataclass(frozen=True)
@@ -64,8 +64,14 @@ class LabelReadConfig:
     )
 
     def __post_init__(self) -> None:
-        if isinstance(self.preprocess, Mapping):  # 由 JSON 讀入的巢狀物件
+        # NaN 讓「< 0」之類的檢查失效：容許誤差為 NaN 時 Atwater 檢查永遠不過，Infinity 則永遠通過
+        check_finite(self)
+        # 由 JSON 讀入的巢狀物件。工作台經 config_from_override 時已逐欄驗證型別並建好
+        # LabelConfig；這裡是程式直接以字典建構時的退路
+        if isinstance(self.preprocess, Mapping):
             object.__setattr__(self, "preprocess", LabelConfig(**self.preprocess))
+        elif not isinstance(self.preprocess, LabelConfig):
+            raise TypeError(f"preprocess 必須是物件，收到 {self.preprocess!r}")
         if not 0 < self.line_overlap <= 1:
             raise ValueError(f"line_overlap 必須介於 0（不含）與 1，收到 {self.line_overlap}")
         for name in ("atwater_rel_tol", "atwater_abs_tol", "serving_rel_tol"):

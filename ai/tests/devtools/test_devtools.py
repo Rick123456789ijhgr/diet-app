@@ -71,6 +71,28 @@ def test_override_rejects_non_finite_and_out_of_range(cls, override, field):
     assert info.value.field == field
 
 
+def _float_fields():
+    from dataclasses import fields
+    from typing import get_type_hints
+
+    from dietai.devtools.configs import CONFIG_CLASSES
+
+    for cls in CONFIG_CLASSES:
+        hints = get_type_hints(cls)
+        for f in fields(cls):
+            if hints[f.name] is float:
+                yield pytest.param(cls, f.name, id=f"{cls.__name__}.{f.name}")
+
+
+@pytest.mark.parametrize(("cls", "name"), list(_float_fields()))
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_every_config_float_field_rejects_non_finite(cls, name, bad):
+    # 工作台的每個設定類別都要在 __post_init__ 呼叫 check_finite；新增類別時自動涵蓋
+    with pytest.raises(ConfigError) as info:
+        config_from_override(cls, {name: bad})
+    assert info.value.field == name
+
+
 def test_food_config_accepts_form_bounds():
     FoodConfig(morph_px=50, bg_blur_ksize=31, plate_blur_ksize=31, plate_dilate_ksize=15)
     FoodConfig(detect_short_side=128, vlm_max_side=64, plate_canny_low=0, plate_canny_high=1)

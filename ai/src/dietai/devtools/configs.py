@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import fields
+from dataclasses import fields, is_dataclass
 from typing import Any, TypeVar, cast, get_type_hints
 
 from dietai.label_parsing.config import LabelReadConfig
@@ -88,6 +88,17 @@ def config_from_override(cls: type[C], override: str | dict[str, Any] | None) ->
             # （例如 server 端 ``convert.config_key`` 的快取鍵不會因 1 與 1.0 而不同）
             if type_name == "float":
                 value = float(cast(float, value))
+        # 巢狀的設定類別（例如 LabelReadConfig.preprocess 的 LabelConfig）以同一套規則遞迴驗證，
+        # 否則巢狀欄位的型別不經檢查（"no" 會被當成 True），錯誤欄位以「外層.內層」表示
+        hint = hints[name]
+        if isinstance(hint, type) and is_dataclass(hint):
+            if not isinstance(value, dict):
+                raise ConfigError(f"{name} 必須是 JSON 物件，收到 {value!r}", name)
+            try:
+                value = config_from_override(hint, value)
+            except ConfigError as exc:
+                inner = f"{name}.{exc.field}" if exc.field else name
+                raise ConfigError(f"{name}：{exc}", inner) from exc
         # 非純量欄位（例如 LadderConfig.rungs 的 tuple[Rung, ...]）原樣傳入，
         # 由 __post_init__ 正規化（JSON 陣列轉 tuple、字串轉列舉）並檢查
         checked[name] = value
