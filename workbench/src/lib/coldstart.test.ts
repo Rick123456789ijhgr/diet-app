@@ -4,6 +4,7 @@ import {
   draftToForm,
   fieldEmpty,
   fieldLabel,
+  fillPrefilled,
   formToDraft,
   inMissing,
   parseNumber,
@@ -98,5 +99,49 @@ describe('缺少欄位的對應', () => {
     expect(fieldLabel('unknown_field')).toBe('unknown_field')
     expect(per100Label('g')).toBe('每 100 公克')
     expect(per100Label('')).toBe('每 100 公克或毫升')
+  })
+})
+
+describe('上傳後帶入後端預填的值', () => {
+  const before = { name: '餅乾', nutrition: { per_serving: { protein_g: 1 } } }
+  const after = {
+    name: '餅乾',
+    content_unit: 'g' as const,
+    serving_size: 30,
+    nutrition: { per_serving: { protein_g: 1, fat_g: 9.5 }, per_100: { sodium_mg: 150 } },
+  }
+
+  it('本機空白、後端這次填入的欄位帶入表單', () => {
+    const form = draftToForm(before)
+    const out = fillPrefilled(form, before, after)
+    expect(out.content_unit).toBe('g')
+    expect(out.serving_size).toBe('30')
+    expect(out.per_serving.fat_g).toBe('9.5')
+    expect(out.per_100.sodium_mg).toBe('150')
+    expect(formToDraft(out).draft).toEqual(after)
+    // 不改動傳入的表單
+    expect(form.per_serving.fat_g).toBe('')
+  })
+
+  it('本機已輸入（尚未儲存）的值不覆蓋', () => {
+    const form = { ...draftToForm(before), serving_size: '25' }
+    form.per_serving = { ...form.per_serving, fat_g: '9.0' }
+    const out = fillPrefilled(form, before, after)
+    expect(out.serving_size).toBe('25')
+    expect(out.per_serving.fat_g).toBe('9.0')
+    expect(out.per_100.sodium_mg).toBe('150')
+  })
+
+  it('本機剛清空、後端這次沒改的欄位不會被填回去', () => {
+    const form = { ...draftToForm(before), name: '' }
+    form.per_serving = { ...form.per_serving, protein_g: '' }
+    const out = fillPrefilled(form, before, after)
+    expect(out.name).toBe('')
+    expect(out.per_serving.protein_g).toBe('')
+  })
+
+  it('後端沒有預填（例如正面照片）時表單不變', () => {
+    const form = { ...draftToForm(before), brand: '自己輸入' }
+    expect(fillPrefilled(form, before, before)).toEqual(form)
   })
 })

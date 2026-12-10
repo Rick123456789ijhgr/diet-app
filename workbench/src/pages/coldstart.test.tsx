@@ -12,9 +12,11 @@ import {
   coldstart,
   coldstartRequests,
   DECODED_BARCODE,
+  LABEL_PREFILL,
   resetColdstart,
   TEST_PASSWORD,
 } from '@/test/coldstart'
+import { AUTOSAVE_MS } from '@/pages/SubmissionPage'
 import { renderAt } from '@/test/render'
 
 const WAIT = { timeout: 3000 }
@@ -226,6 +228,67 @@ describe('營養標示讀取', () => {
   })
 })
 
+describe('營養標示預填', () => {
+  beforeEach(() => resetColdstart({ loggedIn: true }))
+
+  it('上傳營養標示照片後，預填值出現在表單，之後的自動儲存不會清掉', async () => {
+    const user = userEvent.setup()
+    const sub = addSubmission({ draft: { name: '餅乾' } })
+    renderAt(`/coldstart/submissions/${sub.id}`)
+    await screen.findByRole('textbox', { name: '品名' }, WAIT)
+
+    await user.upload(screen.getByLabelText('上傳營養標示照片'), pngFile('label.png'))
+    await waitFor(
+      () =>
+        expect(screen.getByRole('textbox', { name: '每份・蛋白質' })).toHaveValue(
+          String(LABEL_PREFILL.protein_g),
+        ),
+      WAIT,
+    )
+    expect(screen.getByRole('textbox', { name: '每份・脂肪' })).toHaveValue(
+      String(LABEL_PREFILL.fat_g),
+    )
+    expect(screen.getByRole('textbox', { name: '每份份量' })).toHaveValue(
+      String(LABEL_PREFILL.serving_size),
+    )
+    expect(screen.getByRole('combobox', { name: '單位' })).toHaveValue(LABEL_PREFILL.content_unit)
+    // 表單與伺服器一致：不是未儲存的變更，也不會自動送出一份沒有預填值的草稿
+    expect(saveStatus()).toHaveTextContent('已儲存')
+    await new Promise((r) => setTimeout(r, AUTOSAVE_MS + 300))
+    expect(writes('/draft')).toHaveLength(0)
+    expect(coldstart.submissions.get(sub.id)!.draft.nutrition?.per_serving).toEqual({
+      protein_g: LABEL_PREFILL.protein_g,
+      fat_g: LABEL_PREFILL.fat_g,
+    })
+  })
+
+  it('上傳時本機尚未儲存的輸入保留，其餘欄位帶入預填值後一起儲存', async () => {
+    const user = userEvent.setup()
+    const sub = addSubmission({ draft: { name: '餅乾' } })
+    renderAt(`/coldstart/submissions/${sub.id}`)
+    await user.type(await screen.findByRole('textbox', { name: '每份・脂肪' }, WAIT), '8.5')
+    await user.upload(screen.getByLabelText('上傳營養標示照片'), pngFile('label.png'))
+
+    await waitFor(
+      () =>
+        expect(screen.getByRole('textbox', { name: '每份・蛋白質' })).toHaveValue(
+          String(LABEL_PREFILL.protein_g),
+        ),
+      WAIT,
+    )
+    expect(screen.getByRole('textbox', { name: '每份・脂肪' })).toHaveValue('8.5')
+    await waitFor(
+      () =>
+        expect(coldstart.submissions.get(sub.id)!.draft.nutrition?.per_serving).toEqual({
+          protein_g: LABEL_PREFILL.protein_g,
+          fat_g: 8.5,
+        }),
+      WAIT,
+    )
+    await waitFor(() => expect(saveStatus()).toHaveTextContent('已儲存'), WAIT)
+  })
+})
+
 describe('確認', () => {
   beforeEach(() => resetColdstart({ loggedIn: true }))
 
@@ -304,6 +367,34 @@ describe('確認', () => {
       { mode: 'create', accept_warnings: false },
       { mode: 'create', accept_warnings: true },
     ])
+  })
+
+  it('數值不一致（422）後修改了數字：收起「照原樣存入」，重新確認時再檢查一次', async () => {
+    const user = userEvent.setup()
+    const draft = fullDraft()
+    draft.nutrition!.per_100!.sugar_g = 5
+    const sub = addSubmission({ draft, images: [labelImage] })
+    renderAt(`/coldstart/submissions/${sub.id}`)
+    await user.click(await screen.findByRole('button', { name: '確認並建立產品' }, WAIT))
+    const alert = await screen.findByRole('alert', {}, WAIT)
+    expect(within(alert).getByRole('button', { name: '照原樣存入' })).toBeInTheDocument()
+
+    // 面板開著時改數字：人核對的是舊數字，不能照原樣放行新的
+    const sugar = screen.getByRole('textbox', { name: '每 100 毫升・糖' })
+    await user.clear(sugar)
+    await user.type(sugar, '0')
+    expect(screen.queryByRole('button', { name: '照原樣存入' })).not.toBeInTheDocument()
+    expect(screen.getByText(/數值已修改，請重新按確認/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '確認並建立產品' }))
+    expect(await screen.findByRole('region', { name: '已建立產品' }, WAIT)).toBeInTheDocument()
+    expect(writes('/confirm').map((r) => r.body)).toEqual([
+      { mode: 'create', accept_warnings: false },
+      { mode: 'create', accept_warnings: false },
+    ])
+    expect(writes('/draft').at(-1)!.body).toMatchObject({
+      nutrition: { per_100: { sugar_g: 0 } },
+    })
   })
 
   it('確認前先儲存未儲存的輸入，兩次寫入都帶最新版本', async () => {
