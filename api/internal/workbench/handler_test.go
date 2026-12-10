@@ -561,6 +561,7 @@ func serveFailing(t *testing.T, svc *Service, cancel bool, method, path, body st
 		defer stop()
 	}
 	req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)
+	req.Host = "localhost" // httptest 預設的 example.com 會被開發工具的 Host 檢查擋下
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}

@@ -49,6 +49,9 @@ type Options struct {
 	Coldstart *coldstart.Service
 	// SecureCookie 在 HTTPS 部署時設為 true，工作階段 Cookie 加上 Secure。
 	SecureCookie bool
+	// AllowedHosts 是開發工具路由在預設（DefaultAllowedHosts）之外另外接受的主機名稱；
+	// Host 不在清單內的開發工具請求回 403 HOST_NOT_ALLOWED（防 DNS rebinding，見 hosts.go）。
+	AllowedHosts []string
 	// MaxJSONBytes 是 JSON（非 multipart）請求本文的上限，超過時回 413 REQUEST_TOO_LARGE；
 	// 0 表示使用 DefaultMaxJSONBytes。multipart 上傳另以 MaxUploadBytes 限制。
 	MaxJSONBytes int64
@@ -56,7 +59,7 @@ type Options struct {
 
 // NewHTTPHandler 回傳 /workbench/v1/* 的 HTTP handler。
 //
-// 組成由外而內：開發工具開關 → 讀取工作階段 Cookie（withSession）→ oapi-codegen 產生的路由
+// 組成由外而內：開發工具開關與 Host 檢查 → 讀取工作階段 Cookie（withSession）→ oapi-codegen 產生的路由
 // （路徑、查詢參數驗證）→ strict server（解析 JSON／multipart 本文）→ handler → Service。
 // 所有錯誤統一輸出 {"code","message","field"}，與成功回應一樣由 OpenAPI 規格定義。
 func NewHTTPHandler(svc *Service, opts Options) http.Handler {
@@ -68,6 +71,7 @@ func NewHTTPHandler(svc *Service, opts Options) http.Handler {
 	if maxJSON <= 0 {
 		maxJSON = DefaultMaxJSONBytes
 	}
+	hosts := newHostSet(opts.AllowedHosts)
 	h := &handler{svc: svc, auth: opts.Auth, cs: opts.Coldstart, secureCookie: opts.SecureCookie}
 	if h.cs == nil {
 		h.cs = coldstart.NewService(nil, nil, nil, logger) // 所有操作回 ErrUnavailable
@@ -115,9 +119,15 @@ func NewHTTPHandler(svc *Service, opts Options) http.Handler {
 	})
 	// 開發工具開關放在最外層：關閉時連請求本文都不解析，也不查詢工作階段
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, devPrefix) && !opts.DevTools {
-			writeError(w, errDevToolsOff)
-			return
+		if strings.HasPrefix(r.URL.Path, devPrefix) {
+			if !opts.DevTools {
+				writeError(w, errDevToolsOff)
+				return
+			}
+			if !hosts.allows(r.Host) {
+				writeError(w, errHostNotAllowed)
+				return
+			}
 		}
 		if !allowedBodyType(r) {
 			writeError(w, &Error{http.StatusBadRequest, "INVALID_REQUEST",
