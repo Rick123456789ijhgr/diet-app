@@ -128,6 +128,16 @@ def test_column_count_mismatch_skips_only_that_nutrient():
     assert r.checks == ()
 
 
+def test_misread_value_is_left_empty_with_warning():
+    rows = list(ROWS)
+    rows[1] = ("蛋白質", "O.5 公克", "1.7 公克")  # 0.5 的 0 讀成 O：照字面是 5 g
+    r = read_label(image(), FakeOcr(two_columns(rows=rows)), RAW_READ)
+    assert LabelReadWarning.LABEL_VALUE_SUSPECT in r.warnings
+    assert "protein" not in r.fields
+    assert ("protein", "per_serving") not in r.cells and ("protein", "per_100g") not in r.cells
+    assert ("fat", "per_serving") in r.cells
+
+
 def test_unit_mismatch_skips_the_whole_row():
     rows = list(ROWS)
     rows[2] = ("脂肪", "8.49", "28.0 公克")  # OCR 把 8.4g 讀成 8.49、漏掉單位

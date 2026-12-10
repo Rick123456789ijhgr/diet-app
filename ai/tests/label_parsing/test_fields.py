@@ -11,6 +11,7 @@ from dietai.label_parsing import (
     normalize_line,
     normalize_text,
     parse_fields,
+    parse_fields_detail,
     parse_quantity,
 )
 
@@ -146,3 +147,90 @@ def test_synthetic_label_rows_parse_completely():
     assert set(fields) == set(FIELDS)
     assert fields["energy"] == [q("152", "kcal"), q("507", "kcal")]
     assert fields["servings"] == [q("6", "份")]
+
+
+# ---- OCR 誤讀與名稱相近的項目（第二輪審查 LB-1）：對不上就不填，不猜 ----
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "蛋白質 O.5公克 1.7公克",  # 0 讀成 O：照字面是 5 g
+        "蛋白質 .5公克 1.7公克",  # 漏掉整數位
+        "蛋白質 l2.0公克 1.7公克",  # 1 讀成 l：照字面是 2 g
+        "Protein i2g 7g",  # 1 讀成 i
+    ],
+)
+def test_misread_digit_leaves_field_empty(line):
+    detail = parse_fields_detail([line, "脂肪 8.4 公克 28.0 公克"])
+    assert "protein" not in detail.values
+    assert detail.suspect == {"protein"}
+    # 其他欄位照常
+    assert detail.values["fat"] == [q("8.4", "g"), q("28.0", "g")]
+    assert "protein" not in parse_fields([line])
+
+
+def test_suspect_field_is_not_filled_from_a_later_line():
+    detail = parse_fields_detail(["蛋白質 O.5公克", "蛋白質 0.5公克"])
+    assert detail.suspect == {"protein"} and "protein" not in detail.values
+
+
+@pytest.mark.parametrize(
+    ("line", "field", "expected"),
+    [
+        # 單位結尾的 l（kcal、ml）後面接下一欄的數字，是正常的
+        ("熱量 152 大卡 507 大卡", "energy", [q("152", "kcal"), q("507", "kcal")]),
+        ("Calories 152kcal 507kcal", "energy", [q("152", "kcal"), q("507", "kcal")]),
+        ("每一份量 250 毫升", "serving_size", [q("250", "ml")]),
+        # 引導線的連續點不算誤讀
+        ("蛋白質.......2.1公克", "protein", [q("2.1", "g")]),
+    ],
+)
+def test_not_misread(line, field, expected):
+    detail = parse_fields_detail([line])
+    assert detail.values[field] == expected
+    assert not detail.suspect
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["多元不飽和脂肪 1.1 公克", "飽和脂肪 3.2 公克"],
+        ["單元不飽和脂肪 1.1 公克", "飽和脂肪 3.2 公克"],
+        ["Polyunsaturated Fat 1.1g", "Saturated Fat 3.2g"],
+        ["Monounsaturated Fat 1.1g", "Saturated Fat 3.2g"],
+        ["飽和脂肪 3.2 公克 不飽和脂肪 1.1 公克"],  # 同一行：不飽和脂肪是分界
+    ],
+)
+def test_unsaturated_fat_is_not_saturated_fat(lines):
+    out = parse_fields(lines)
+    assert out["saturated_fat"] == [q("3.2", "g")]
+    assert "fat" not in out
+
+
+@pytest.mark.parametrize("lines", [["多元不飽和脂肪 1.1 公克"], ["Polyunsaturated Fat 1.1g"]])
+def test_only_unsaturated_fat_reads_nothing(lines):
+    # 真正的飽和脂肪那行沒讀到時，不改用不飽和脂肪的數值
+    assert parse_fields(lines) == {}
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["糖醇 4 公克", "糖 1.5 公克"],
+        ["Sugar Alcohol 4g", "Sugars 1.5g"],
+        ["添加糖 4 公克", "糖 1.5 公克"],
+        ["Includes 4g Added Sugars", "Total Sugars 1.5g"],
+    ],
+)
+def test_sugar_alcohol_and_added_sugar_are_not_sugar(lines):
+    assert parse_fields(lines)["sugar"] == [q("1.5", "g")]
+    assert "sugar" not in parse_fields(lines[:1])
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("0,500", "0.500"), ("0,5", "0.5"), ("1,200", "1200"), ("10,500", "10500"), ("2,1", "2.1")],
+)
+def test_comma_after_lone_zero_is_decimal_point(raw, expected):
+    assert normalize_text(raw) == expected
