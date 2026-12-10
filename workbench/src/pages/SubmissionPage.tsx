@@ -2,7 +2,7 @@
 // 輸入停止 800 ms 後自動儲存（帶 If-Match）；確認時先儲存再送出，處理 409／412／422。
 // 數字一律由後端決定：前端不計算、不換算、不檢查一致性，只顯示後端回報的問題。
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, CircleCheck, RotateCw, Save, Undo2 } from 'lucide-react'
+import { ArrowLeft, CircleCheck, RotateCw, Save, TriangleAlert, Undo2 } from 'lucide-react'
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
@@ -31,6 +31,7 @@ import {
   basisLabel,
   draftToForm,
   fieldLabel,
+  fillPrefilled,
   formToDraft,
   IMAGE_KINDS,
   inMissing,
@@ -95,7 +96,8 @@ type ConfirmInput = Omit<ConfirmRequest, 'accept_warnings'> & { accept_warnings?
 type Problem =
   | { kind: 'exists'; product?: Product }
   | { kind: 'incomplete'; missing: string[] }
-  | { kind: 'inconsistent'; issues: NutritionIssue[]; request: ConfirmInput }
+  /** draft：後端回報問題時的草稿；表單改了就不再適用（見 shownProblem） */
+  | { kind: 'inconsistent'; issues: NutritionIssue[]; request: ConfirmInput; draft: Draft }
   | { kind: 'error'; error: unknown }
 
 const MODE_DONE: Record<ConfirmRequest['mode'], string> = {
@@ -222,11 +224,13 @@ function Editor({ initial, onReload }: { initial: Submission; onReload: () => Pr
             },
           }),
         )
+        // 後端可能預填草稿的空欄位：條碼照片解出唯一條碼時填條碼，營養標示照片填讀到的
+        // 營養素、份量與單位。這次被預填的欄位要帶進表單，否則表單與 saved 不同，
+        // 自動儲存會以表單（沒有預填值）整份覆蓋掉；本機已輸入的不覆蓋
+        const before = client.getQueryData<Submission>(submissionKey(id))?.draft ?? {}
         apply(next)
-        // 後端可能預先填入條碼（條碼照片解出唯一條碼、草稿尚未填時）；本機已輸入的不覆蓋
         setSaved(normalize(next.draft))
-        const prefilled = next.draft.barcode
-        if (prefilled) setForm((f) => (f.barcode.trim() ? f : { ...f, barcode: prefilled }))
+        setForm((f) => fillPrefilled(f, before, next.draft))
       } catch (err) {
         if (!handleStale(err)) setUploadErrors((e) => ({ ...e, [kind]: err }))
       } finally {
@@ -270,7 +274,7 @@ function Editor({ initial, onReload }: { initial: Submission; onReload: () => Pr
       } else if (err instanceof ApiError && err.code === 'NUTRITION_INCONSISTENT') {
         setMissing([])
         const issues = (err.body as ConfirmProblem | undefined)?.issues ?? []
-        setProblem({ kind: 'inconsistent', issues, request })
+        setProblem({ kind: 'inconsistent', issues, request, draft })
       } else {
         setProblem({ kind: 'error', error: err })
       }
@@ -297,6 +301,11 @@ function Editor({ initial, onReload }: { initial: Submission; onReload: () => Pr
       if (!handleStale(err)) setRejectError(err)
     }
   }
+
+  // 數值不一致的問題只適用於當時的草稿：面板開著時改了表單（或上傳預填），「照原樣存入」
+  // 會放行沒人核對過的新數字（accept_warnings 不綁定是哪些問題），所以收起面板、要求重新確認
+  const shownProblem =
+    problem?.kind === 'inconsistent' && !sameDraft(problem.draft, draft) ? null : problem
 
   const imageOf = (k: ImageKind) => sub.images.find((i) => i.kind === k)
   const decoded = (imageOf('barcode')?.preprocess.barcodes ?? []).map((b) => b.text)
@@ -384,9 +393,15 @@ function Editor({ initial, onReload }: { initial: Submission; onReload: () => Pr
         )}
         {saveError !== undefined && !stale && <ColdstartError error={saveError} className="mb-4" />}
 
-        {problem && (
+        {problem?.kind === 'inconsistent' && !shownProblem && (
+          <p className="text-warn mb-4 flex gap-1.5 text-sm">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            數值已修改，請重新按確認，讓系統再檢查一次。
+          </p>
+        )}
+        {shownProblem && (
           <ProblemPanel
-            problem={problem}
+            problem={shownProblem}
             unit={form.content_unit}
             busy={busy}
             onConfirm={(r) => void confirm(r)}

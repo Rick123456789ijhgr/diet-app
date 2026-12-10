@@ -112,6 +112,36 @@ export function formToDraft(form: FormValues): { draft: Draft; invalid: string[]
   return { draft, invalid }
 }
 
+const SCALAR_FIELDS = [...TEXT_FIELDS, ...NUMBER_FIELDS, 'content_unit'] as const
+
+/**
+ * 上傳照片後，把後端這次預填的值帶進表單（後端只填草稿的空欄位）。
+ * 只帶入「這次上傳讓後端草稿改變（before → after）、而且本機表單仍是空白」的欄位：
+ * 本機已輸入的不覆蓋；本機剛清空、尚未儲存的欄位，後端沒有改它就不會被填回去。
+ */
+export function fillPrefilled(form: FormValues, before: Draft, after: Draft): FormValues {
+  const prev = draftToForm(before)
+  const next = draftToForm(after)
+  const out: FormValues = {
+    ...form,
+    per_serving: { ...form.per_serving },
+    per_100: { ...form.per_100 },
+  }
+  for (const k of SCALAR_FIELDS) {
+    if (next[k] !== prev[k] && form[k].trim() === '') {
+      Object.assign(out, { [k]: next[k] })
+    }
+  }
+  for (const basis of BASES) {
+    for (const k of NUTRIENT_KEYS) {
+      if (next[basis][k] !== prev[basis][k] && form[basis][k].trim() === '') {
+        out[basis][k] = next[basis][k]
+      }
+    }
+  }
+  return out
+}
+
 /** 去掉空字串、空物件，並依鍵排序，讓兩份草稿可以比較是否相同。 */
 function canonical(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(canonical)

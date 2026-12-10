@@ -1,5 +1,5 @@
 // 測試用的冷啟動與登入假後端（記憶體中的狀態）。由 server.ts 併入 handlers；各測試前呼叫 resetColdstart()。
-// 只模擬前端需要的行為：登入、草稿、照片（條碼照片預填條碼）、If-Match、確認時的 409／422。
+// 只模擬前端需要的行為：登入、草稿、照片（條碼照片預填條碼、營養標示照片預填讀到的值）、If-Match、確認時的 409／422。
 import { http, HttpResponse } from 'msw'
 
 import type {
@@ -15,6 +15,34 @@ import type {
 export const TEST_USER: User = { id: 'u1', username: 'rick', display_name: '測試員' }
 export const TEST_PASSWORD = 'secret'
 export const DECODED_BARCODE = '4710088410108'
+
+/**
+ * 上傳營養標示照片時「讀到」的值：比照 Go 的 prefillFromLabel，只填草稿的空欄位
+ * （每份份量、單位、每份蛋白質與脂肪）。
+ */
+export const LABEL_PREFILL = {
+  serving_size: 30,
+  content_unit: 'g',
+  protein_g: 2.1,
+  fat_g: 9,
+} as const
+
+function prefillFromLabel(d: Draft): Draft {
+  const per = d.nutrition?.per_serving ?? {}
+  return {
+    ...d,
+    serving_size: d.serving_size ?? LABEL_PREFILL.serving_size,
+    content_unit: d.content_unit ?? LABEL_PREFILL.content_unit,
+    nutrition: {
+      ...d.nutrition,
+      per_serving: {
+        ...per,
+        protein_g: per.protein_g ?? LABEL_PREFILL.protein_g,
+        fat_g: per.fat_g ?? LABEL_PREFILL.fat_g,
+      },
+    },
+  }
+}
 
 interface State {
   loggedIn: boolean
@@ -289,7 +317,9 @@ export const coldstartHandlers = [
     const draft =
       kind === 'barcode' && !sub.draft.barcode
         ? { ...sub.draft, barcode: DECODED_BARCODE }
-        : sub.draft
+        : kind === 'label'
+          ? prefillFromLabel(sub.draft)
+          : sub.draft
     const images = [...sub.images.filter((i) => i.kind !== kind), image]
     return HttpResponse.json(update(sub, { draft, images }))
   }),
