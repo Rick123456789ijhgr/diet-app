@@ -3,6 +3,7 @@ package coldstart
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 )
 
@@ -106,13 +107,22 @@ func missingNutrition(d Draft, basis Basis) []string {
 // maxNumeric 是 NUMERIC(10,2) 的上限。
 const maxNumeric = 99999999.99
 
-// inRange 檢查捨入到兩位小數後仍在資料庫可存的範圍內。
+// inRange 檢查數值可原樣存進 NUMERIC(10,2)：不為負（allowZero 為假時須大於 0）、不超過上限、
+// 最多兩位小數。不在這裡捨入：float64 捨入兩位的方向不固定（1.005 → 1、0.285 → 0.28），
+// -0.004 也會變成 0 而通過；直接拒絕，讓人看到的就是要存的值。
 func inRange(v float64, allowZero bool) bool {
-	r := Round2(v)
-	if allowZero {
-		return r >= 0 && r <= maxNumeric
+	if math.IsNaN(v) || v < 0 || (!allowZero && v == 0) || v > maxNumeric {
+		return false
 	}
-	return r > 0 && r <= maxNumeric
+	return twoDecimals(v)
+}
+
+// twoDecimals 回報 v 的十進位寫法是否最多兩位小數。以最短的十進位表示判斷（JSON 的 1.005
+// 讀成 float64 後仍寫成 "1.005"），與 pgx 寫入 NUMERIC 時用的表示相同。
+func twoDecimals(v float64) bool {
+	s := strconv.FormatFloat(v, 'f', -1, 64)
+	dot := strings.IndexByte(s, '.')
+	return dot < 0 || len(s)-dot-1 <= 2
 }
 
 func blank(s *string) bool { return s == nil || strings.TrimSpace(*s) == "" }
@@ -173,7 +183,7 @@ func validateDraft(d Draft) error {
 	}
 	for name, v := range positive {
 		if v != nil && !inRange(*v, false) {
-			return &InvalidError{"INVALID_DRAFT", name, name + " 必須大於 0"}
+			return &InvalidError{"INVALID_DRAFT", name, name + " 必須大於 0，最多兩位小數"}
 		}
 	}
 	if d.Nutrition != nil {
@@ -187,7 +197,7 @@ func validateDraft(d Draft) error {
 			for _, f := range NutrientFields {
 				if v := f.Get(b.n); v != nil && !inRange(*v, true) {
 					field := "nutrition." + string(b.basis) + "." + f.Name
-					return &InvalidError{"INVALID_DRAFT", field, field + " 必須是 0 以上的數字"}
+					return &InvalidError{"INVALID_DRAFT", field, field + " 必須是 0 以上的數字，最多兩位小數"}
 				}
 			}
 		}

@@ -111,7 +111,8 @@ func draftNutrition(d *Draft) *NutritionDraft {
 	return d.Nutrition
 }
 
-// parseCell 把十進位字串轉成數值；範圍同 validateDraft（allowZero 為假時須大於 0）。
+// parseCell 把十進位字串轉成數值；範圍同 validateDraft（allowZero 為假時須大於 0，最多兩位小數）。
+// 不合法的讀值（例如三位小數）不預填，交給人輸入。
 func parseCell(s string, allowZero bool) (float64, bool) {
 	v, err := strconv.ParseFloat(s, 64)
 	if err != nil || !inRange(v, allowZero) {

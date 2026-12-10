@@ -62,6 +62,15 @@ describe('表單與草稿的轉換', () => {
     expect(parseNumber('１２')).toBeNaN()
   })
 
+  it('parseNumber：與後端一致，不收負數與超過兩位小數（不替人捨入）', () => {
+    expect(parseNumber('2.68')).toBe(2.68)
+    expect(parseNumber('0')).toBe(0)
+    expect(parseNumber('.25')).toBe(0.25)
+    for (const t of ['1.005', '0.285', '-0.004', '-1', '+5', '.125']) {
+      expect(parseNumber(t)).toBeNaN()
+    }
+  })
+
   it('sameDraft 忽略鍵的順序與空物件', () => {
     expect(sameDraft({ name: 'a', nutrition: {} }, { name: 'a' })).toBe(true)
     expect(
