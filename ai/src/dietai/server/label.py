@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import grpc
 
 from dietai.devtools.configs import config_from_override
@@ -17,8 +19,13 @@ from dietai.label_parsing.ocr import OcrEngine
 from dietai.label_parsing.reader import LabelReading, read_label
 from dietai.server import convert
 from dietai.server.images import ImageServicer
-from dietai.server.rpc import RpcError, unary
+from dietai.server.rpc import RpcError, unary_on
 from dietai.v1 import label_pb2, label_pb2_grpc, preprocess_pb2
+
+# 用到 OCR 的 RPC（ParseLabel、工作台 ReadLabel）專用的執行緒池。OCR 本身以 LockedOcr 一次一張，
+# 兩條執行緒讓快取命中的請求不必等辨識中的那張；其餘請求在這裡排隊，不佔用預設執行緒池，
+# OCR 卡住（最多到逾時）時前處理等其他 RPC 照常運作
+OCR_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ocr-rpc")
 
 
 class LabelServicer(ImageServicer, label_pb2_grpc.LabelServiceServicer):
@@ -38,7 +45,7 @@ class LabelServicer(ImageServicer, label_pb2_grpc.LabelServiceServicer):
         self._ocr = ocr
         self._ocr_error = ocr_error
 
-    @unary
+    @unary_on(OCR_EXECUTOR)
     def ParseLabel(self, request: label_pb2.ParseLabelRequest) -> label_pb2.ParseLabelResponse:
         """讀取一張營養標示照片；結果只是候選值，數值以十進位字串傳回。"""
         return self.read(request.image, request.config.json)[1]

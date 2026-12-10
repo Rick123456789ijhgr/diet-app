@@ -51,8 +51,8 @@ from dietai.preprocess import (
 from dietai.preprocess.ops import resize_short_side
 from dietai.preprocess.types import Image, Rung
 from dietai.server import convert
-from dietai.server.label import LabelServicer
-from dietai.server.rpc import RpcError, stream, unary
+from dietai.server.label import OCR_EXECUTOR, LabelServicer
+from dietai.server.rpc import RpcError, stream, unary, unary_on
 from dietai.v1 import preprocess_pb2, workbench_pb2, workbench_pb2_grpc
 
 # 找最佳流程真值表的縮圖短邊（像素）
@@ -80,7 +80,7 @@ class WorkbenchServicer(workbench_pb2_grpc.WorkbenchServiceServicer):
         # 營養標示讀取與 LabelService 共用同一個 servicer（同一個 OCR 引擎與快取）
         self._label = label
 
-    @unary
+    @unary_on(OCR_EXECUTOR)
     def ReadLabel(self, request: workbench_pb2.ReadLabelRequest) -> workbench_pb2.ReadLabelResponse:
         """營養標示讀取（與 ``ParseLabel`` 同一流程）；影像帶有欄位真值時以 E2 的方式逐格比對。"""
         if self._label is None:

@@ -7,6 +7,8 @@
 //     不可對區網開放），否則聽所有網卡（容器內需要）。要在容器裡開開發工具時明確設 HOST=0.0.0.0，並自行確保埠不對外
 //   - AI_GRPC_ADDR：Python gRPC 服務位址，預設 localhost:50051
 //   - WORKBENCH_DEV_TOOLS=1：啟用開發工作台的開發工具路由（/workbench/v1/dev/*），只在本機開發時開啟
+//   - WORKBENCH_ALLOWED_HOSTS：開發工具另外接受的 Host 主機名稱（逗號分隔）。預設只接受 localhost、
+//     127.0.0.1、[::1]，其他 Host 回 403，防 DNS rebinding（見 internal/workbench/hosts.go）
 //   - DATABASE_URL：PostgreSQL；未設定或無法連線時，登入與冷啟動上傳回 503（開發工具照常可用）
 //   - MINIO_ENDPOINT、MINIO_ACCESS_KEY、MINIO_SECRET_KEY、MINIO_BUCKET（預設 diet-coldstart）、
 //     MINIO_USE_SSL=1：冷啟動照片的物件儲存
@@ -61,6 +63,7 @@ func run(logger *slog.Logger) error {
 	appOpts := appapi.Options{Logger: logger}
 	opts := workbench.Options{
 		DevTools: devTools, Logger: logger, SecureCookie: os.Getenv("WORKBENCH_SECURE_COOKIE") == "1",
+		AllowedHosts: workbench.ParseAllowedHosts(os.Getenv("WORKBENCH_ALLOWED_HOSTS")),
 	}
 	if db, objects := openStorage(logger); db != nil {
 		defer db.Close()

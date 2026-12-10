@@ -30,6 +30,13 @@ class OcrBox:
         return self.y + self.h / 2
 
 
+class OcrUnavailableError(RuntimeError):
+    """OCR 引擎暫時無法使用：逾時、工作行程結束或重新啟動失敗。
+
+    與輸入無關，呼叫端稍後重試即可；gRPC 服務回 ``UNAVAILABLE``／``OCR_UNAVAILABLE``。
+    """
+
+
 class OcrEngine(Protocol):
     """OCR 引擎：輸入 BGR 或灰階 ``uint8`` 影像，回傳所有文字框（不保證順序）。
 
@@ -38,7 +45,9 @@ class OcrEngine(Protocol):
 
     name: str
 
-    def __call__(self, img: Image) -> list[OcrBox]: ...
+    def __call__(self, img: Image) -> list[OcrBox]:
+        """辨識一張影像；引擎暫時無法使用時丟 ``OcrUnavailableError``。"""
+        ...
 
 
 def group_lines(boxes: Sequence[OcrBox], overlap: float = 0.5) -> list[str]:

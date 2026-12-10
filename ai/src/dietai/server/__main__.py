@@ -8,6 +8,9 @@
   ``tesseract``。設為 ``off`` 不建立引擎。建立失敗時服務照常啟動，只有 ``ParseLabel``
   回傳 ``OCR_UNAVAILABLE``。
 - ``AI_OCR_CACHE_DIR``：OCR 結果快取的資料夾，預設為系統暫存資料夾下的 ``dietai-ocr``。
+- ``AI_OCR_TIMEOUT``：每張影像 OCR 的秒數上限，預設 30。逾時的請求回 ``UNAVAILABLE``／
+  ``OCR_UNAVAILABLE``；PaddleOCR 的工作行程會被終止，下一次請求再重新啟動。
+- ``AI_OCR_START_TIMEOUT``：PaddleOCR 工作行程啟動（載入模型，首次還要下載）的秒數上限，預設 300。
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import os
 import tempfile
 from collections.abc import Mapping
@@ -30,6 +34,23 @@ logger = logging.getLogger("dietai.server")
 
 
 DEFAULT_OCR_ENGINE = "paddle:mobile"
+DEFAULT_OCR_TIMEOUT = 30.0
+DEFAULT_OCR_START_TIMEOUT = 300.0
+
+
+def _seconds(env: Mapping[str, str], key: str, default: float) -> float:
+    """讀取正數秒數；未設定時用 ``default``，格式不對時記警告後用 ``default``（不丟例外）。"""
+    raw = env.get(key, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = float("nan")
+    if not (math.isfinite(value) and value > 0):
+        logger.warning("%s=%r 不是正數秒數，改用預設 %g", key, raw, default)
+        return default
+    return value
 
 
 @dataclass
@@ -51,13 +72,17 @@ class OcrSetup:
 
 
 def ocr_from_env(env: Mapping[str, str]) -> OcrSetup:
-    """依 ``AI_OCR_ENGINE``、``AI_OCR_CACHE_DIR`` 建立引擎（見模組說明）；不丟例外。"""
+    """依 ``AI_OCR_*`` 環境變數建立引擎（見模組說明）；不丟例外。"""
     spec = env.get("AI_OCR_ENGINE", DEFAULT_OCR_ENGINE).strip() or DEFAULT_OCR_ENGINE
     if spec == "off":
         return OcrSetup(None, None, "OCR 引擎已關閉（AI_OCR_ENGINE=off）")
     cache_dir = env.get("AI_OCR_CACHE_DIR") or str(Path(tempfile.gettempdir()) / "dietai-ocr")
     try:
-        raw = make_engine(spec)
+        raw = make_engine(
+            spec,
+            timeout=_seconds(env, "AI_OCR_TIMEOUT", DEFAULT_OCR_TIMEOUT),
+            start_timeout=_seconds(env, "AI_OCR_START_TIMEOUT", DEFAULT_OCR_START_TIMEOUT),
+        )
     # 引擎沒有安裝、模型下載失敗、描述格式錯誤等都只影響營養標示讀取，不讓整個服務起不來
     except Exception as exc:
         logger.warning("無法建立 OCR 引擎 %s：%s", spec, exc)

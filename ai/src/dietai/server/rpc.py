@@ -7,11 +7,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import functools
 import logging
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from concurrent.futures import Executor
 from typing import Any, TypeVar
 
 import grpc
@@ -24,6 +26,7 @@ from dietai.devtools.images import PathNotFoundError
 from dietai.devtools.scenes import SceneError
 from dietai.devtools.store import ImageNotFoundError
 from dietai.evaluation.manifest import SplitLockedError
+from dietai.label_parsing.ocr import OcrUnavailableError
 from dietai.preprocess.ops import InvalidImageError
 
 logger = logging.getLogger("dietai.server")
@@ -75,6 +78,9 @@ def to_rpc_error(exc: Exception) -> RpcError:
     # 仍歸為 INTERNAL 並留下 traceback。沿用前端已有中文說明的 INVALID_PARAMS（沒有 field）
     if isinstance(exc, InvalidImageError):
         return RpcError(grpc.StatusCode.INVALID_ARGUMENT, "INVALID_PARAMS", str(exc))
+    # OCR 逾時或工作行程結束：與輸入無關，呼叫端稍後重試即可（Go 端對應 503）
+    if isinstance(exc, OcrUnavailableError):
+        return RpcError(grpc.StatusCode.UNAVAILABLE, "OCR_UNAVAILABLE", str(exc))
     # 未預期的例外：訊息帶類別名稱方便除錯，traceback 由 unary／stream 記到日誌
     return RpcError(grpc.StatusCode.INTERNAL, "INTERNAL", f"{type(exc).__name__}: {exc}")
 
@@ -103,24 +109,45 @@ def request_id(context: grpc.aio.ServicerContext[Any, Any]) -> str:
     return "-"
 
 
-def unary(
-    fn: Callable[[S, Req], Resp],
-) -> Callable[[S, Req, grpc.aio.ServicerContext[Req, Resp]], Awaitable[Resp]]:
+UnaryMethod = Callable[[S, Req, grpc.aio.ServicerContext[Req, Resp]], Awaitable[Resp]]
+
+
+def unary(fn: Callable[[S, Req], Resp]) -> UnaryMethod[S, Req, Resp]:
     """把同步的處理函式包成 gRPC aio 的 unary 方法。
 
     計算在執行緒中執行，不卡住事件迴圈；例外依 ``to_rpc_error`` 轉成 gRPC 狀態。
     被包裝的 ``fn`` 只接收 ``(self, request)``、不接觸 ``context``，可當普通函式測試；
     請求 ID、耗時與結果（OK 或錯誤代碼）統一在這裡記錄日誌。
     """
+    return _unary(fn, None)
 
+
+def unary_on(
+    executor: Executor,
+) -> Callable[[Callable[[S, Req], Resp]], UnaryMethod[S, Req, Resp]]:
+    """同 ``unary``，但計算改在 ``executor`` 中執行。
+
+    可能長時間卡住的工作（例如 OCR）放在自己的、有上限的執行緒池：排隊的請求不佔執行緒，
+    卡住時也不會用光事件迴圈的預設執行緒池，拖垮前處理等其他 RPC。
+    """
+    return lambda fn: _unary(fn, executor)
+
+
+def _unary(fn: Callable[[S, Req], Resp], executor: Executor | None) -> UnaryMethod[S, Req, Resp]:
     @functools.wraps(fn)
     async def wrapper(self: S, request: Req, context: grpc.aio.ServicerContext[Req, Resp]) -> Resp:
         rid = request_id(context)
         start = time.perf_counter()
         try:
-            # to_thread 使用事件迴圈的預設執行緒池；呼叫端取消或逾時時這裡的 await 被取消，
-            # 但執行緒中的計算無法中斷，會跑完後丟棄結果
-            response = await asyncio.to_thread(fn, self, request)
+            # 未指定 executor 時 to_thread 使用事件迴圈的預設執行緒池。呼叫端取消或逾時時
+            # 這裡的 await 被取消：還在排隊的工作不再執行，已開始的計算無法中斷，跑完後丟棄結果
+            if executor is None:
+                response = await asyncio.to_thread(fn, self, request)
+            else:
+                ctx = contextvars.copy_context()
+                response = await asyncio.get_running_loop().run_in_executor(
+                    executor, functools.partial(ctx.run, fn, self, request)
+                )
         # 只攔 Exception：asyncio.CancelledError（呼叫端取消）屬 BaseException，照常往外傳
         except Exception as exc:
             err = to_rpc_error(exc)

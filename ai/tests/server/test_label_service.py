@@ -16,10 +16,17 @@ from grpc_status import rpc_status
 
 from dietai.adapters.ocr import LockedOcr
 from dietai.devtools.images import encode_png
-from dietai.label_parsing import OcrBox
+from dietai.label_parsing import OcrBox, OcrUnavailableError
 from dietai.server.__main__ import ocr_from_env
 from dietai.server.convert import decimal_text
-from dietai.v1 import label_pb2, label_pb2_grpc, preprocess_pb2, workbench_pb2, workbench_pb2_grpc
+from dietai.v1 import (
+    label_pb2,
+    label_pb2_grpc,
+    preprocess_pb2,
+    preprocess_pb2_grpc,
+    workbench_pb2,
+    workbench_pb2_grpc,
+)
 
 LINES = [
     "營養標示",
@@ -296,3 +303,86 @@ def test_read_label_errors(start_server):
     _expect_error(
         lambda: _read_label(server, "missing"), grpc.StatusCode.NOT_FOUND, "IMAGE_NOT_FOUND"
     )
+
+
+# ---- OCR 逾時與卡住（第二輪審查 AI-1） ----
+
+
+class RaisingOcr:
+    """模擬逾時：每次都丟 ``OcrUnavailableError``。"""
+
+    name = "raising 1.0"
+
+    def __call__(self, img):
+        raise OcrUnavailableError("PaddleOCR 超過 30 秒沒有回應")
+
+
+class BlockingOcr:
+    """卡住直到 ``release`` 被設定，模擬沒有回應的 OCR。"""
+
+    name = "blocking 1.0"
+
+    def __init__(self) -> None:
+        self.release = threading.Event()
+        self.started = threading.Event()
+
+    def __call__(self, img):
+        self.started.set()
+        self.release.wait(30)
+        return []
+
+
+def test_ocr_timeout_is_unavailable(start_server):
+    stub = label_pb2_grpc.LabelServiceStub(start_server(ocr=RaisingOcr()).channel)
+    _expect_error(lambda: _parse(stub), grpc.StatusCode.UNAVAILABLE, "OCR_UNAVAILABLE")
+
+
+def test_stuck_ocr_does_not_block_other_rpcs(start_server):
+    # 送出比預設執行緒池（最多 32 條）還多的 ParseLabel，OCR 全部卡住；
+    # 它們只在 OCR 專用的執行緒池排隊，前處理仍立刻回應
+    ocr = BlockingOcr()
+    server = start_server(ocr=LockedOcr(ocr))
+    stub = label_pb2_grpc.LabelServiceStub(server.channel)
+    request = label_pb2.ParseLabelRequest(
+        image=preprocess_pb2.ImageInput(encoded=IMAGE),
+        config=preprocess_pb2.ConfigOverride(json=json.dumps(RAW)),
+    )
+    pending = [stub.ParseLabel.future(request, timeout=30) for _ in range(40)]
+    try:
+        assert ocr.started.wait(10)
+        pre = preprocess_pb2_grpc.PreprocessServiceStub(server.channel)
+        start = time.perf_counter()
+        resp = pre.CheckQuality(
+            preprocess_pb2.CheckQualityRequest(image=preprocess_pb2.ImageInput(encoded=IMAGE)),
+            timeout=10,
+        )
+        assert resp is not None
+        assert time.perf_counter() - start < 5
+    finally:
+        # 放行後等全部回應完再關伺服器，不留下未完成的 RPC
+        ocr.release.set()
+        for f in pending:
+            f.result(timeout=30)
+
+
+def test_ocr_timeouts_from_env(monkeypatch):
+    from dietai.server import __main__ as main
+
+    calls = []
+
+    def fake_make_engine(spec, **kwargs):
+        calls.append(kwargs)
+        return FakeOcr(LINES)
+
+    monkeypatch.setattr(main, "make_engine", fake_make_engine)
+    main.ocr_from_env({"AI_OCR_ENGINE": "paddle"})
+    main.ocr_from_env({"AI_OCR_TIMEOUT": "5", "AI_OCR_START_TIMEOUT": "60"})
+    # 格式不對或非正數時用預設，不讓服務起不來
+    main.ocr_from_env({"AI_OCR_TIMEOUT": "abc", "AI_OCR_START_TIMEOUT": "-1"})
+    main.ocr_from_env({"AI_OCR_TIMEOUT": "nan", "AI_OCR_START_TIMEOUT": "inf"})
+    assert calls == [
+        {"timeout": 30.0, "start_timeout": 300.0},
+        {"timeout": 5.0, "start_timeout": 60.0},
+        {"timeout": 30.0, "start_timeout": 300.0},
+        {"timeout": 30.0, "start_timeout": 300.0},
+    ]
