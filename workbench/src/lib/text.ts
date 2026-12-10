@@ -54,6 +54,7 @@ export const ERROR_TEXT: Record<string, string> = {
   DRAFT_INCOMPLETE: '欄位尚未填完',
   NUTRITION_INCONSISTENT: '營養數值不一致',
   INVALID_BARCODE: '條碼不正確（須為 8、12、13 或 14 位數字且校驗碼正確）',
+  BARCODE_STORE_CODE: '店內碼（GS1 限定流通碼）只在單一店家有意義，不能建立全域產品',
   BARCODE_MISMATCH: '草稿的條碼與指定的產品不同',
   TOO_MANY_ATTEMPTS: '登入失敗次數過多，請 15 分鐘後再試',
   INVALID_DRAFT: '輸入的欄位不合法',

@@ -198,6 +198,32 @@ func TestConfirmCreate(t *testing.T) {
 	}
 }
 
+// 店內碼（GS1 限定流通碼）不進全域產品表：確認時回 BARCODE_STORE_CODE，上傳條碼照片時也不預填。
+func TestStoreCodeIsNotPrefilledOrConfirmed(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv()
+	const store = "2000000000008" // EAN-13，前綴 20
+	sub := e.ready(t, store)
+	_, _, err := e.svc.Confirm(ctx, user, sub.ID, coldstart.ConfirmRequest{Mode: coldstart.ModeCreate}, sub.Version())
+	var invalid *coldstart.InvalidError
+	if !errors.As(err, &invalid) || invalid.Code != "BARCODE_STORE_CODE" || invalid.Field != "barcode" {
+		t.Fatalf("店內碼：%v", err)
+	}
+
+	pre := coldstarttest.FakePreprocessor{
+		coldstart.KindBarcode: {Warnings: []string{}, Barcodes: []coldstart.BarcodeHit{{Format: "EAN13", Text: store}}},
+	}
+	svc := coldstart.NewService(coldstarttest.NewMemStore(), coldstarttest.NewMemObjects(), pre, nil)
+	sub, _ = svc.Create(ctx, user)
+	sub, err = svc.UploadImage(ctx, sub.ID, coldstart.KindBarcode, pngBytes(t, 40, 30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sub.Draft.Barcode != nil {
+		t.Errorf("店內碼不應預填：%v", *sub.Draft.Barcode)
+	}
+}
+
 func TestConfirmDuplicateBarcodeThenAddImagesOrRevise(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv()
