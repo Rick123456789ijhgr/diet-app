@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"google.golang.org/grpc/codes"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/your-org/diet-app/api/internal/auth"
 	"github.com/your-org/diet-app/api/internal/coldstart"
 	"github.com/your-org/diet-app/api/internal/platform/aiclient"
+	"github.com/your-org/diet-app/api/internal/platform/requestid"
 )
 
 // Error 是回給前端的錯誤：Code 為英文代碼（前端對應中文），Field 為出錯的欄位名稱。
@@ -80,8 +82,23 @@ func toError(err error) *Error {
 		}
 		return &Error{status, aiErr.Reason, aiErr.Message, aiErr.Field}
 	}
-	// 未預期的錯誤：訊息原樣回給前端，方便開發時除錯
+	// 未預期的錯誤：訊息原樣保留；開發工具路由原樣回給前端方便除錯，其他路由由 publicError 換成固定訊息
 	return &Error{http.StatusInternalServerError, "INTERNAL", err.Error(), ""}
+}
+
+// publicError 決定回給前端的錯誤：要上線的路由（登入、冷啟動等非 /dev/ 路由）在 5xx 時
+// 不回內部錯誤原文（可能含主機、資料庫帳號、SQL 或 Python 的例外訊息），改回固定訊息並附 request_id，
+// 原文只寫進日誌（日誌同樣帶 request_id）。錯誤代碼不變，前端依代碼顯示說明。
+// 開發工具路由（只在本機開啟）維持原文，方便除錯（M1 D9）。DB_UNAVAILABLE 的訊息是固定的設定說明，照常回傳。
+func publicError(e *Error, r *http.Request) *Error {
+	if e.Status < http.StatusInternalServerError || strings.HasPrefix(r.URL.Path, devPrefix) || e.Code == "DB_UNAVAILABLE" {
+		return e
+	}
+	msg := "伺服器發生未預期的錯誤"
+	if id := requestid.From(r.Context()); id != "" {
+		msg += "；回報問題時請附上 request_id：" + id
+	}
+	return &Error{e.Status, e.Code, msg, ""}
 }
 
 // errorBody 是 HTTP 錯誤回應與 SSE 的 event: error 共用的內容。
