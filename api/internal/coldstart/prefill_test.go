@@ -88,6 +88,10 @@ func TestPrefillFromLabelKeepsHumanInput(t *testing.T) {
 	if val(got.Nutrition.PerServing.FatG) != 8.4 || val(got.ServingsPerPackage) != 6.0 {
 		t.Errorf("空欄位應預填：脂肪 %v、份數 %v", val(got.Nutrition.PerServing.FatG), val(got.ServingsPerPackage))
 	}
+	// 草稿是 ml、標示是每 100 公克：基準不一致，每 100 的數值不填（第二輪審查 CS-4）
+	if got.Nutrition.Per100 != nil {
+		t.Errorf("單位不同時不應預填每 100：%+v", *got.Nutrition.Per100)
+	}
 	// 輸入的草稿不被修改
 	if in.ServingsPerPackage != nil || in.Nutrition.PerServing.FatG != nil {
 		t.Error("prefillFromLabel 修改了輸入的草稿")
@@ -168,5 +172,21 @@ func TestPrefillFromLabelSkips(t *testing.T) {
 	}
 	if d := prefillFromLabel(Draft{}, nil); d.Nutrition != nil || d.ServingSize != nil {
 		t.Errorf("沒有讀取結果時草稿不變：%+v", d)
+	}
+}
+
+// 草稿單位與標示不同時，份量與每 100 都不填；單位相同時照常（第二輪審查 CS-4）。
+func TestPrefillFromLabelSkipsMismatchedUnit(t *testing.T) {
+	ml, g := "ml", "g"
+	got := prefillFromLabel(Draft{ContentUnit: &ml}, twoColumns())
+	if got.ServingSize != nil {
+		t.Errorf("份量的單位是 g、草稿是 ml，不應預填：%v", val(got.ServingSize))
+	}
+	if got.Nutrition == nil || got.Nutrition.Per100 != nil || val(got.Nutrition.PerServing.FatG) != 8.4 {
+		t.Errorf("應只填每份：%+v", got.Nutrition)
+	}
+	same := prefillFromLabel(Draft{ContentUnit: &g}, twoColumns())
+	if same.ServingSize == nil || same.Nutrition.Per100 == nil {
+		t.Errorf("單位相同時應照常預填：%+v", same)
 	}
 }

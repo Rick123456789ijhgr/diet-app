@@ -232,6 +232,19 @@ func TestConfirmDuplicateBarcodeThenAddImagesOrRevise(t *testing.T) {
 		t.Errorf("修正數值：%v", err)
 	}
 
+	// 修正數值時草稿單位與產品不同（產品是 g）：每 100 的基準不一致，回 UNIT_MISMATCH（第二輪審查 CS-4）
+	fourth := e.ready(t, "036000291452")
+	dm := fullDraft("036000291452")
+	dm.ContentUnit = s("ml")
+	fourth, _ = e.svc.SaveDraft(ctx, fourth.ID, dm, "")
+	var mismatch *coldstart.InvalidError
+	if _, _, err := e.svc.Confirm(ctx, user, fourth.ID, coldstart.ConfirmRequest{Mode: coldstart.ModeReviseNutrition, ProductID: product.ID}, ""); !errors.As(err, &mismatch) || mismatch.Code != "UNIT_MISMATCH" || mismatch.Field != "content_unit" {
+		t.Errorf("單位不同：%v", err)
+	}
+	if e.store.NutritionVersions(product.ID, coldstart.Per100) != 2 {
+		t.Error("單位不同時不應寫入新的營養數值")
+	}
+
 	// 條碼與指定產品不同
 	other := e.ready(t, "4710088410108")
 	var invalid *coldstart.InvalidError
