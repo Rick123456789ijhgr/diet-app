@@ -277,3 +277,72 @@ func TestColdstartStore(t *testing.T) {
 		t.Errorf("格式不對的 ID：%v", err)
 	}
 }
+
+// 多筆上傳同時修正同一產品的營養數值：依序寫入、全部成功，不會撞上
+// nutrition_facts_current_idx 而回 500（第二輪審查 CS-5）。
+func TestColdstartConcurrentReviseSameProduct(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	user, err := auth.NewService(db).CreateUser(ctx, "amy", "艾米", "long-enough-pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pre := coldstarttest.FakePreprocessor{}
+	svc := coldstart.NewService(db, coldstarttest.NewMemObjects(), pre, nil)
+	ready := func(d coldstart.Draft) coldstart.Submission {
+		t.Helper()
+		sub, err := svc.Create(ctx, user.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range coldstart.Kinds {
+			if sub, err = svc.UploadImage(ctx, sub.ID, k, pngBytes(t, 40, 30)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if sub, err = svc.SaveDraft(ctx, sub.ID, d, ""); err != nil {
+			t.Fatal(err)
+		}
+		return sub
+	}
+
+	_, product, err := svc.Confirm(ctx, user.ID, ready(fullDraft("036000291452")).ID,
+		coldstart.ConfirmRequest{Mode: coldstart.ModeCreate}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const n = 6
+	subs := make([]coldstart.Submission, n)
+	for i := range subs {
+		d := fullDraft("036000291452")
+		d.Nutrition.Per100.SodiumMg = f(float64(500 + i))
+		d.Nutrition.PerServing.SodiumMg = f(float64(500+i) * 0.3)
+		subs[i] = ready(d)
+	}
+	errs := make(chan error, n)
+	start := make(chan struct{})
+	for _, sub := range subs {
+		go func() {
+			<-start
+			_, _, err := svc.Confirm(ctx, user.ID, sub.ID,
+				coldstart.ConfirmRequest{Mode: coldstart.ModeReviseNutrition, ProductID: product.ID}, "")
+			errs <- err
+		}()
+	}
+	close(start)
+	for range n {
+		if err := <-errs; err != nil {
+			t.Errorf("同時修正：%v", err)
+		}
+	}
+
+	got, err := svc.Product(ctx, "036000291452")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sodium := *got.Nutrition[coldstart.Per100].Values.SodiumMg
+	if sodium < 500 || sodium >= 500+n {
+		t.Errorf("目前的鈉 = %v，應為其中一次修正的值", sodium)
+	}
+}
