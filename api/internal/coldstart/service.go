@@ -341,8 +341,12 @@ func apply(ctx context.Context, tx Tx, sub Submission, userID string, req Confir
 	d := sub.Draft
 	var gtin string
 	if !blank(d.Barcode) {
+		// 與 APP 查詢同一套規則（ParseScan）：店內碼在不同店家會重複使用、APP 也查不到，不進全域產品表
 		var err error
-		if gtin, err = barcode.NormalizeGTIN(*d.Barcode); err != nil {
+		if gtin, err = barcode.ParseScan(*d.Barcode); err != nil {
+			if errors.Is(err, barcode.ErrStoreCode) {
+				return "", &InvalidError{"BARCODE_STORE_CODE", "barcode", err.Error()}
+			}
 			return "", &InvalidError{"INVALID_BARCODE", "barcode", err.Error()}
 		}
 	}
@@ -494,10 +498,11 @@ func replaceImage(images []Image, img Image) []Image {
 }
 
 // uniqueBarcode 回傳唯一有效的商品條碼（UPC-A 與 EAN-13 視為同一個）；沒有或有多個時 ok 為 false。
+// 店內碼不算（確認時會被拒絕，見 apply），不預填。
 func uniqueBarcode(hits []BarcodeHit) (string, bool) {
 	var code, gtin string
 	for _, h := range hits {
-		g, err := barcode.NormalizeGTIN(h.Text)
+		g, err := barcode.ParseScan(h.Text)
 		if err != nil {
 			continue
 		}
