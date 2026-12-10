@@ -32,6 +32,7 @@ export const ERROR_TEXT: Record<string, string> = {
   IMAGE_REQUIRED: '請先選擇影像',
   IMAGE_TOO_LARGE: '影像太大（檔案上限 31 MB、像素上限 1 億）',
   SPLIT_LOCKED: '測試集已鎖定，不得讀取',
+  CROSS_SITE_REQUEST: '不接受來自其他網站的寫入請求，請從工作台頁面操作',
   HOST_NOT_ALLOWED: '開發工具只接受從 localhost 開啟；其他主機名稱請設定 WORKBENCH_ALLOWED_HOSTS',
   AI_UNAVAILABLE: 'Python 服務沒有回應，請確認已用 make workbench 啟動',
   AI_TIMEOUT: 'Python 服務處理逾時',
