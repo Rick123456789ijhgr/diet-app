@@ -312,7 +312,8 @@ python analyze_methods.py runs/<資料夾> --glmm condition                     
 python adaptive.py                                             # 最新一次 run_methods.py 的結果、預設策略
 python adaptive.py runs/<資料夾> --tune                          # 在 dev 上調整門檻
 python adaptive.py runs/<資料夾> --gate "blur<100" --gate "contrast<60"   # 評估品質檢查門檻
-python adaptive.py runs/<資料夾> --policy configs/adaptive/r1_xxx.json --order greedy=raw,…   # 凍結後評估
+python adaptive.py runs/<資料夾> --policy configs/adaptive/r1_xxx.json --order greedy=raw,…   # 指定比較的順序
+python adaptive.py runs/<正式實驗> --policy configs/adaptive/r1_xxx.json --frozen configs/adaptive/frozen_xxx.json  # 測試集
 ```
 
 品質量測值（`dietai.preprocess.features`，全部在縮到短邊 480 的灰階上量測，量測耗時計入策略耗時）：
@@ -334,10 +335,14 @@ python adaptive.py runs/<資料夾> --policy configs/adaptive/r1_xxx.json --orde
 - `--tune`：對每條規則，在 dev 量測值的 5%～95% 分位數與原門檻中，選「誤讀＋誤報不增加（或 `--max-wrong`）下正確最多，
   再來耗時最短」的門檻，做兩輪座標搜尋。結果寫到 `<執行資料夾>/policy_<名稱>_tuned.json`（含調整紀錄）；
   要沿用就複製到 `configs/adaptive/` 另取名稱，不覆寫舊檔。結果含測試集時拒絕。
-- 比較基準：預設為同一份結果上貪婪選出的逐步升級（`greedy`）；含測試集時須以 `--order` 指定凍結的順序。
+- 比較基準：預設為同一份結果上貪婪選出的逐步升級（`greedy`）；含測試集時須以凍結檔指定比較的順序。
   H4 的判定看「以原始樣本為單位」一節的成功率差異與「耗時」一節的總耗時。
 - `--gate`：品質檢查門檻（條件成立即判為品質不佳）對自適應策略結果的誤報（判不佳但讀對）與漏報（判良好但讀錯）。
   `feature_bins.csv` 列出各量測值分成四組時每個方法的成功率，用來找「成功率開始下滑」的範圍。
+- **結果含測試集時（規則 7）**：命令列上的 `--order`、`--gate` 一律拒絕，避免在測試集上反覆手動嘗試；
+  比較的順序與門檻要先在 dev 上決定，寫成凍結檔後以 `--frozen` 傳入：
+  `{"orders": {"名稱": ["方法", …]}, "gates": ["blur<100", …]}`（兩個鍵都可省略）。
+  報告開頭記下策略檔與凍結檔的 SHA-256，每次評估另附加一列到 `<執行資料夾>/adaptive_test_evaluations.log`。
 
 | 檔案 | 內容 |
 | --- | --- |
