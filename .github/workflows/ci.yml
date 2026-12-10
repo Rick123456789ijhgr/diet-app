@@ -48,6 +48,8 @@ jobs:
               - 'ai/**'
               - 'proto/**'
               - 'research/**'
+              # 改 CI 設定時也跑一次，才驗證得到 ai 工作的步驟（如安裝 libzbar0）
+              - '.github/workflows/ci.yml'
             app:
               - 'app/**'
               - 'openapi/**'
@@ -120,8 +122,15 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: ai/pyproject.toml
-      # pyzbar（條碼解碼對照組）需要系統的 zbar 函式庫；Windows wheel 已內含
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libzbar0
+      # pyzbar（條碼解碼對照組）需要系統的 zbar 函式庫；Windows wheel 已內含。
+      # 部分 runner 的 apt-get update 偶爾連不到 Ubuntu 鏡像站（找不到 libzbar0），最多重試 3 次
+      - run: |
+          for i in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends libzbar0 && exit 0
+            echo "apt-get 第 $i 次失敗，10 秒後重試"
+            sleep 10
+          done
+          exit 1
       # preprocess 測試需要 OpenCV（vision），gRPC 服務測試需要 grpc
       - run: pip install -e ".[dev,vision,grpc]"
       # research/ 只呼叫 dietai，一併檢查（設定沿用 ai/pyproject.toml，見 research/ruff.toml）
