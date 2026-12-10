@@ -17,7 +17,7 @@ from dietai.label_parsing.fields import (
 )
 
 # OCR 介面（實作在 dietai.adapters）與文字框排成文字行
-from dietai.label_parsing.ocr import OcrBox, OcrEngine, group_lines
+from dietai.label_parsing.ocr import OcrBox, OcrEngine, OcrUnavailableError, group_lines
 
 # 營養標示讀取：前處理 → OCR → 解析 → 欄基準 → 驗證（產品與 E2 共用的單一入口）
 from dietai.label_parsing.reader import (
@@ -40,6 +40,7 @@ __all__ = [
     "LabelReading",
     "OcrBox",
     "OcrEngine",
+    "OcrUnavailableError",
     "Quantity",
     "assign_cells",
     "detect_columns",
