@@ -37,8 +37,10 @@ export function useRenderView(
       ),
     // 等防抖跟上目前的設定才送出，避免先用舊設定請求一次（config 須為穩定的物件）
     enabled: !!imageId && enabled && debounced === config,
-    // 只在同一種檢視之間沿用舊結果，避免換檢視時閃出別種影像
-    // （queryKey[2] 即上面查詢鍵中的 view）
-    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === view ? prev : undefined),
+    // 只在同一張影像、同一種檢視之間沿用舊結果（例如調參數時），
+    // 避免換檢視時閃出別種影像，或換圖後把舊影像的檢視疊在新影像上
+    // （queryKey[1]、[2] 即上面查詢鍵中的 imageId、view）
+    placeholderData: (prev, prevQuery) =>
+      prevQuery?.queryKey[1] === imageId && prevQuery?.queryKey[2] === view ? prev : undefined,
   })
 }

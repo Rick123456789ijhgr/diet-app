@@ -966,7 +966,11 @@ export const handlers = [
       root: 'D:/runs',
       runs: [{ name: '20261014-run', path: 'D:/runs/20261014-run' }],
       best_flow_runs: bestFlowListed
-        ? [{ name: '20261105-bestflow', path: 'D:/runs/20261105-bestflow' }]
+        ? [
+            { name: '20261105-bestflow', path: 'D:/runs/20261105-bestflow' },
+            // 較早的一次：測試換執行時不沿用上一次的結論
+            { name: '20261101-bestflow', path: 'D:/runs/20261101-bestflow' },
+          ]
         : [],
       method_runs: [
         { name: '20261103-methods', path: 'D:/runs/20261103-methods', features: true },

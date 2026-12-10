@@ -227,6 +227,23 @@ describe('找最佳流程', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('過去的執行：換到另一次執行、結果尚未回來時顯示載入中，不沿用上一次的結論', async () => {
+    const { delay } = await import('msw')
+    server.use(
+      http.get('*/workbench/v1/dev/best-flow/runs/20261101-bestflow', async () => {
+        await delay('infinite')
+        return undefined
+      }),
+    )
+    const user = userEvent.setup()
+    await openLatest(user)
+    await user.click(screen.getByRole('button', { name: '過去的執行' }))
+    const dialog = await screen.findByRole('dialog', { name: '過去的執行' }, WAIT)
+    await user.click(within(dialog).getByRole('button', { name: /20261101-bestflow/ }))
+    expect(await screen.findByText('載入中…', {}, WAIT)).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: '推薦流程' })).not.toBeInTheDocument()
+  })
+
   it('結論：推薦流程、比較、展開細節與匯出（彈窗）', async () => {
     const user = userEvent.setup()
     const flow = await openLatest(user)
