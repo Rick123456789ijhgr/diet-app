@@ -19,6 +19,7 @@ export const WARNING_TEXT: Record<string, string> = {
   LABEL_BASIS_UNKNOWN: '判斷不出每份／每 100 公克欄，營養素未預填',
   LABEL_COLUMN_MISMATCH: '部分營養素的欄數不符，未預填',
   LABEL_UNIT_MISMATCH: '部分數值單位不符，未預填',
+  LABEL_VALUE_SUSPECT: '部分數值疑似 OCR 誤讀（例如 O.5），未預填',
 }
 
 /** 後端錯誤代碼（Error.code）。 */

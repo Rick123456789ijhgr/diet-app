@@ -13,6 +13,8 @@
   本來就略過百分比）。
 - 某個營養素讀到的數值個數與欄數不同時，該營養素不填，附 ``LABEL_COLUMN_MISMATCH``。
 - 單位不符（例如熱量不是 kcal、OCR 漏掉單位）時該營養素整列不填，附 ``LABEL_UNIT_MISMATCH``。
+- 數值疑似 OCR 誤讀（``O.5``、``.5``、``l2.0``，照字面會讀成另一個數）時該欄位不填，附
+  ``LABEL_VALUE_SUSPECT``（判斷規則見 ``fields`` 模組說明）。
 
 讀取結果只是候選值：寫入資料庫前須經人確認，並由 Go 寫入（規則 2）。
 """
@@ -32,7 +34,7 @@ from dietai.label_parsing.fields import (
     Quantity,
     _find_keywords,
     normalize_text,
-    parse_fields,
+    parse_fields_detail,
 )
 from dietai.label_parsing.ocr import OcrBox, OcrEngine, group_lines
 from dietai.label_parsing.validation import RuleResult, validate
@@ -85,6 +87,7 @@ class LabelReadWarning(StrEnum):
     LABEL_BASIS_UNKNOWN = "LABEL_BASIS_UNKNOWN"  # 找不到表頭，營養素不指定基準
     LABEL_COLUMN_MISMATCH = "LABEL_COLUMN_MISMATCH"  # 某營養素的數值個數與欄數不同
     LABEL_UNIT_MISMATCH = "LABEL_UNIT_MISMATCH"  # 某格的單位不符（含 OCR 漏掉單位）
+    LABEL_VALUE_SUSPECT = "LABEL_VALUE_SUSPECT"  # 某欄位的數值疑似誤讀（例如 O.5），不填
 
 
 @dataclass(frozen=True)
@@ -120,7 +123,7 @@ def read_label(
     """讀取一張營養標示照片（BGR 或灰階 ``uint8``，不會被修改）。
 
     依序執行 ``preprocess_label(image, cfg.preprocess)``、``ocr``、``group_lines``
-    （``cfg.line_overlap``）、``parse_fields``、欄基準判斷與 ``validation.validate``
+    （``cfg.line_overlap``）、``parse_fields_detail``、欄基準判斷與 ``validation.validate``
     （``cfg.atwater_*``、``cfg.serving_rel_tol``）。找不到表格時前處理以原圖繼續
     （``LABEL_NOT_LOCATED``）。影像格式錯誤丟 ``ValueError``；OCR 引擎的例外不攔截，由呼叫端決定。
     """
@@ -134,11 +137,14 @@ def read_label(
 
     start = time.perf_counter()
     lines = tuple(group_lines(boxes, cfg.line_overlap))
-    parsed = {k: tuple(v) for k, v in parse_fields(lines).items()}
+    detail = parse_fields_detail(lines)
+    parsed = {k: tuple(v) for k, v in detail.values.items()}
     columns = detect_columns(lines)
     cells, cell_warnings = assign_cells(parsed, columns)
     if not parsed:
         warnings.append(LabelReadWarning.LABEL_NO_FIELDS)
+    if detail.suspect:
+        warnings.append(LabelReadWarning.LABEL_VALUE_SUSPECT)
     warnings += [w for w in cell_warnings if w not in warnings]
     label = to_nutrition_label(cells)
     checks: tuple[RuleResult, ...] = ()

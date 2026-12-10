@@ -5,14 +5,17 @@ from dietai.label_parsing.config import LabelReadConfig
 
 # 欄位解析：OCR 文字行 → 各欄位的數值與單位（規則式、確定性）
 from dietai.label_parsing.fields import (
+    EXCLUDED_KEYWORDS,
     FIELDS,
     HEADER_FIELDS,
     NUTRIENT_FIELDS,
+    ParsedFields,
     Quantity,
     format_fields,
     normalize_line,
     normalize_text,
     parse_fields,
+    parse_fields_detail,
     parse_quantity,
 )
 
@@ -32,6 +35,7 @@ from dietai.label_parsing.reader import (
 
 __all__ = [
     "BASES",
+    "EXCLUDED_KEYWORDS",
     "FIELDS",
     "HEADER_FIELDS",
     "NUTRIENT_FIELDS",
@@ -40,6 +44,7 @@ __all__ = [
     "LabelReading",
     "OcrBox",
     "OcrEngine",
+    "ParsedFields",
     "Quantity",
     "assign_cells",
     "detect_columns",
@@ -48,6 +53,7 @@ __all__ = [
     "normalize_line",
     "normalize_text",
     "parse_fields",
+    "parse_fields_detail",
     "parse_quantity",
     "read_label",
     "to_nutrition_label",
