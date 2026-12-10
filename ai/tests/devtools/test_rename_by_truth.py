@@ -130,6 +130,48 @@ def test_test_split_is_locked(upload_run, tmp_path):
         rbt.plan(str(run), locked)
 
 
+def test_recursive_search_matches_names_literally(tmp_path):
+    # [1] 不可當成 glob 的字元類別：IMG[1].jpg 不能對到 IMG1.jpg（會把別張照片改成這個條碼）
+    photos = tmp_path / "photos"
+    touch(photos / "sub", "IMG1.jpg")
+    run = make_run(
+        tmp_path,
+        "upload",
+        {"IMG[1].jpg": "images/001.png"},
+        {"IMG[1].jpg": (A, TruthSource.MANUAL)},
+    )
+    [r] = rbt.plan(str(run), photos, recursive=True)
+    assert r.status == "missing"
+    touch(photos / "sub", "IMG[1].jpg")
+    [r] = rbt.plan(str(run), photos, recursive=True)
+    assert r.status == "rename"
+    assert r.src == (photos / "sub" / "IMG[1].jpg").resolve()
+
+
+def test_recursive_search_skips_test_split(tmp_path):
+    photos = tmp_path / "data"
+    touch(photos / "splits" / "test", "a.png")
+    run = make_run(
+        tmp_path, "upload", {"a.png": "images/001.png"}, {"a.png": (A, TruthSource.MANUAL)}
+    )
+    [r] = rbt.plan(str(run), photos, recursive=True)
+    assert r.status == "missing"
+    assert (photos / "splits" / "test" / "a.png").is_file()
+
+
+@pytest.mark.parametrize("bad_id", ["../outside.jpg", "sub/a.jpg", "sub\\a.jpg", ".."])
+def test_ids_with_path_parts_are_not_resolved(tmp_path, bad_id):
+    photos = tmp_path / "photos"
+    touch(photos / "sub", "a.jpg")
+    touch(tmp_path, "outside.jpg")
+    run = make_run(
+        tmp_path, "upload", {bad_id: "images/001.png"}, {bad_id: (A, TruthSource.MANUAL)}
+    )
+    [r] = rbt.plan(str(run), photos)
+    assert r.status == "missing"
+    assert r.note == "圖片 ID 不是單純的檔名"
+
+
 @pytest.mark.parametrize(
     ("name", "code"),
     [
