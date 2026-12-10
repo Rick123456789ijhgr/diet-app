@@ -54,12 +54,21 @@ class ImageServicer:
         img: Image,
         description: str,
         encode: Callable[[], tuple[bytes, str]],
+        *,
+        attach: bool = True,
     ) -> preprocess_pb2.ImageOutput:
         """影像型結果：開發模式存進暫存區（同一張原圖、同一組參數只存一次，取用時才編碼），
-        否則直接附上編碼後的檔案。"""
+        否則直接附上編碼後的檔案。
+
+        ``attach`` 為假時，不經暫存區的結果只回傳寬高、不附影像：用於只供工作台檢視的中間影像
+        （營養標示前處理與 OCR 輸入）。直接附上檔案的呼叫端（Go 冷啟動）不使用它，高解析度照片的
+        PNG 還可能超過 gRPC 訊息上限，讓整個請求失敗。
+        """
         h, w = img.shape[:2]
         # 輸入是直接附上的檔案（或非開發模式）時，結果也直接附上；只用編碼結果，不用 MIME 型別
         if self._store is None or source.WhichOneof("source") != "image_id":
+            if not attach:
+                return preprocess_pb2.ImageOutput(width=w, height=h)
             return preprocess_pb2.ImageOutput(encoded=encode()[0], width=w, height=h)
         # 開發模式：先查同一張原圖、同一個鍵是否已存過，沒有才存；encode 交給暫存區延後呼叫
         item = self._store.derived(source.image_id, key)

@@ -69,5 +69,7 @@ class LabelServicer(ImageServicer, label_pb2_grpc.LabelServiceServicer):
             reading.image,
             "營養標示讀取（OCR 輸入）",
             lambda: (encode_png(reading.image), "image/png"),
+            # OCR 輸入影像只供工作台檢視；直接附上檔案的請求（Go 冷啟動）只回寬高
+            attach=False,
         )
         return reading, convert.label_response(reading, image)

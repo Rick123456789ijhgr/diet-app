@@ -14,8 +14,12 @@ import (
 // 與 Service 不同，這裡直接送出影像本體（ImageInput.Encoded）而非 image_id，因此不依賴 Python
 // 的開發模式暫存區，只需要正式的服務。所有呼叫都用預設設定（不帶覆寫）。
 //
-// 營養標示讀取在 Python 內會再做一次前處理；仍保留單獨的 PreprocessLabel，讓 OCR 引擎無法使用時
-// 照樣取得四角與前處理警告。
+// 營養標示讀取在 Python 內會再做一次前處理；仍保留單獨的 PreprocessLabel，原因有二：
+//   - OCR 引擎無法使用或逾時時，照樣取得四角與前處理警告。
+//   - ParseLabelResponse.warnings 混合前處理與讀取階段的代碼，分不出哪些屬於照片本身
+//     （Warnings）、哪些屬於讀取結果（LabelReading.Warnings）；要合併成一次呼叫需先改 proto。
+//
+// 兩個呼叫直接附上檔案時，Python 都不回傳處理後的影像（只供工作台檢視），回應只有寬高。
 type Preprocessor struct {
 	ai    dietaiv1.PreprocessServiceClient
 	label dietaiv1.LabelServiceClient

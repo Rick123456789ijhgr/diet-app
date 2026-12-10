@@ -111,8 +111,8 @@ def test_parse_label_returns_decimal_strings(stub):
     assert len(resp.boxes) == len(LINES)
     assert "atwater" in {c.rule for c in resp.checks}
     assert [s.name for s in resp.steps][-2:] == ["ocr", "parse_label"]
-    # 正式模式：OCR 輸入影像直接附上
-    assert resp.image.encoded
+    # 正式模式：OCR 輸入影像只供工作台檢視，不附上（Go 冷啟動不使用），只回寬高
+    assert resp.image.WhichOneof("data") is None
     assert (resp.image.width, resp.image.height) == (80, 60)
     assert "protein" in {f.field for f in resp.fields}
 
