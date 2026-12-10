@@ -38,6 +38,7 @@ type Tx interface {
 	// PutImage 新增或取代該種類的照片；回傳被取代的舊照片（沒有則為 nil）。
 	PutImage(ctx context.Context, submissionID string, img Image) (*Image, error)
 	ProductByGTIN(ctx context.Context, gtin string) (Product, error)
+	// ProductByID 讀取產品並鎖定該列到交易結束（修正數值、補照片時避免與其他交易同時改同一產品）。
 	ProductByID(ctx context.Context, id string) (Product, error)
 	// CreateProduct 建立產品；同一 GTIN 已存在時回傳 ErrGTINTaken。
 	CreateProduct(ctx context.Context, p NewProduct) (string, error)

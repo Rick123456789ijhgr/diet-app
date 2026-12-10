@@ -281,7 +281,9 @@ func (t pgTx) ProductByID(ctx context.Context, id string) (coldstart.Product, er
 	if !validID(id) {
 		return coldstart.Product{}, coldstart.ErrNotFound
 	}
-	return loadProduct(ctx, t.tx, "p.id = $1", id)
+	// 鎖住產品列到交易結束：兩筆上傳同時修正同一產品時，後到的等先到的提交後才讀，
+	// 讀到的是最新的有效版本，AddNutrition 不會撞上 nutrition_facts_current_idx（原本回 500）
+	return loadProduct(ctx, t.tx, "p.id = $1 FOR UPDATE", id)
 }
 
 func (t pgTx) CreateProduct(ctx context.Context, p coldstart.NewProduct) (string, error) {
