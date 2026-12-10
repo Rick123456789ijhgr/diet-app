@@ -78,6 +78,21 @@ def check_finite(cfg: Any) -> None:
             raise ValueError(f"{f.name} 必須為有限數值，收到 {value!r}")
 
 
+def check_param_ranges(cfg: Any, skip: tuple[str, ...] = ()) -> None:
+    """數值欄位須落在 ``param()`` 宣告的 min／max（工作台表單的範圍）內；``skip`` 的欄位不檢查。
+
+    供欄位多半是「強度」、超出表單範圍就沒有意義又可能耗盡資源的設定使用（例如 ``Degradation``）。
+    """
+    for name, info in param_info(type(cfg)).items():
+        value = getattr(cfg, name)
+        if name in skip or isinstance(value, bool) or not isinstance(value, int | float):
+            continue
+        if (info.min is not None and value < info.min) or (
+            info.max is not None and value > info.max
+        ):
+            raise ValueError(f"{name} 必須介於 {info.min:g} 與 {info.max:g}，收到 {value}")
+
+
 # 以下各設定類別皆為 frozen dataclass：建立後不可修改，可安全共用與比較相等。
 # 驗證集中在 __post_init__，無論由程式、JSON 覆寫或工作台建立都會經過同一套檢查。
 
@@ -225,8 +240,11 @@ class QualityConfig:
     def __post_init__(self) -> None:
         """檢查數值範圍與欄位之間的大小關係；不合法時丟 ``ValueError``。"""
         check_finite(self)
-        if self.blur_short_side <= 0 or self.min_short_side <= 0:
-            raise ValueError("blur_short_side 與 min_short_side 必須為正整數")
+        if self.min_short_side <= 0:
+            raise ValueError("min_short_side 必須為正整數")
+        # 上限同表單：模糊分數前會把影像縮放到這個短邊，過大的值會放大到記憶體不足
+        if not 64 <= self.blur_short_side <= 2160:
+            raise ValueError(f"blur_short_side 必須介於 64 與 2160，收到 {self.blur_short_side}")
         if not 0 <= self.dark_level <= self.bright_level <= 255:
             raise ValueError("須滿足 0 <= dark_level <= bright_level <= 255")
         for name in ("dark_ratio_max", "bright_ratio_max"):
@@ -319,7 +337,8 @@ _EXAMPLE = {Rung.MULTISCALE: "0.5", Rung.ROTATE: "90"}
 def parse_pipeline_step(token: str) -> tuple[Rung, float | None]:
     """疊加流程的一個步驟代碼 → （步驟, 參數）。不合法時丟 ``ValueError``。
 
-    ``multiscale:0.5`` 的倍率須大於 0、不等於 1；``rotate:90`` 的角度須在 (-180, 180] 且不為 0；
+    ``multiscale:0.5`` 的倍率須大於 0、不等於 1、不超過 ``MAX_SCALE``；
+    ``rotate:90`` 的角度須在 (-180, 180] 且不為 0；
     ``locate:1.8`` 的放大倍數須在 [1, 3]（也可寫 ``locate``，沿用設定的 ``locate_pad``）。
     """
     name, sep, arg = str(token).partition(":")
@@ -353,10 +372,14 @@ def pipeline_step_token(step: Rung, value: float | None = None) -> str:
     return step.value if value is None else f"{step.value}:{value:g}"
 
 
+# 縮放倍率的上限：倍率會放大整張影像，過大的值會記憶體不足（工程防護上限，不是校準門檻）
+MAX_SCALE = 4.0
+
+
 def check_scale(value: float) -> None:
-    """縮放倍率須大於 0 且不等於 1（倍率 1 等於原圖，已由其他階涵蓋）。"""
-    if not math.isfinite(value) or value <= 0 or value == 1:
-        raise ValueError(f"縮放倍率須大於 0 且不等於 1，收到 {value}")
+    """縮放倍率須大於 0、不等於 1（倍率 1 等於原圖，已由其他階涵蓋）且不超過 ``MAX_SCALE``。"""
+    if not math.isfinite(value) or value <= 0 or value == 1 or value > MAX_SCALE:
+        raise ValueError(f"縮放倍率須大於 0、不等於 1 且不超過 {MAX_SCALE:g}，收到 {value}")
 
 
 def check_pad(value: float) -> None:
@@ -587,8 +610,8 @@ class LadderConfig:
         if len(set(self.rungs)) != len(self.rungs):
             raise ValueError(f"rungs 不得重複，收到 {[r.value for r in self.rungs]}")
         # 倍率 1 等於原圖，已由其他階涵蓋，重複嘗試沒有意義
-        if any(s <= 0 or s == 1 for s in self.scales):
-            raise ValueError(f"scales 每個倍率須大於 0 且不等於 1，收到 {self.scales}")
+        for scale in self.scales:
+            check_scale(scale)
         if Rung.MULTISCALE in self.rungs and not self.scales:
             raise ValueError("啟用多尺度（multiscale）時 scales 不得為空")
         for a in self.angles:
@@ -614,12 +637,17 @@ class LadderConfig:
             value = getattr(self, name)
             if value < 3 or value % 2 == 0:
                 raise ValueError(f"{name} 必須為 ≥ 3 的奇數，收到 {value}")
+        # 上限同表單：中值濾波的視窗過大會極慢
+        if self.denoise_ksize > 15:
+            raise ValueError(f"denoise_ksize 不得超過 15，收到 {self.denoise_ksize}")
         if self.sharpen_sigma <= 0 or self.sharpen_amount < 0:
             raise ValueError("須滿足 sharpen_sigma > 0、sharpen_amount ≥ 0")
         if self.clahe_clip <= 0 or self.clahe_tile < 1:
             raise ValueError("須滿足 clahe_clip > 0、clahe_tile ≥ 1")
         if self.locate_pad < 1 or self.locate_max_width < 0 or self.locate_gap < 0:
             raise ValueError("須滿足 locate_pad ≥ 1、locate_max_width ≥ 0、locate_gap ≥ 0")
+        if self.locate_max_width > 4000:
+            raise ValueError(f"locate_max_width 不得超過 4000，收到 {self.locate_max_width}")
         if self.deskew_min_deg < 0:
             raise ValueError("deskew_min_deg 不得為負")
         if self.min_agree < 1:

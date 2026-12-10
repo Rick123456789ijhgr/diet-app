@@ -221,11 +221,28 @@ def test_rejects_bad_image(zxing):
         {"denoise_ksize": 1},
         {"sharpen_sigma": 0.0},
         {"deskew_min_deg": -1.0},
+        # 工程防護上限（第二輪審查 AI-7）：一個請求就能讓服務記憶體不足或極慢
+        {"scales": (500.0,)},
+        {"scales": (4.5,)},
+        {"denoise_ksize": 99999},
+        {"denoise_ksize": 17},
+        {"locate_max_width": 4001},
+        {"pipelines": (("multiscale:500", "binarize"),)},
     ],
 )
 def test_ladder_config_rejects_invalid(kwargs):
     with pytest.raises(ValueError):
         LadderConfig(**kwargs)
+
+
+def test_ladder_config_accepts_upper_bounds():
+    cfg = LadderConfig(
+        scales=(4.0, 0.25),
+        denoise_ksize=15,
+        locate_max_width=4000,
+        pipelines=(("multiscale:4", "binarize"),),
+    )
+    assert cfg.scales == (4.0, 0.25)
 
 
 def test_ladder_config_round_trips_through_json():
