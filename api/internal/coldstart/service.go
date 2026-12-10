@@ -11,7 +11,6 @@ import (
 	_ "image/jpeg" // 註冊解碼器：只讀寬高
 	_ "image/png"
 	"log/slog"
-	"net/http"
 	"strings"
 	"time"
 
@@ -68,6 +67,11 @@ type Preprocessor interface {
 
 // MaxImageBytes 是照片原檔的上限（與 gRPC 訊息上限一致，留 1 MB 給其他欄位）。
 const MaxImageBytes = 31 << 20
+
+// MaxImagePixels 是照片寬×高的上限，與 Python 的 devtools.images.MAX_DECODE_PIXELS 相同。
+// 可高度壓縮的 PNG 不到 1 MB 就能宣稱上億像素，Python 解碼時會占用數 GB 記憶體；
+// 這裡只讀標頭的寬高（image.DecodeConfig）就先擋下，不送到 Python。
+const MaxImagePixels = 100_000_000
 
 // Service 是冷啟動上傳的流程。
 type Service struct {
@@ -450,14 +454,19 @@ func inspectImage(data []byte) (Image, error) {
 	if len(data) > MaxImageBytes {
 		return Image{}, &InvalidError{"IMAGE_TOO_LARGE", "file", fmt.Sprintf("照片超過 %d MB", MaxImageBytes>>20)}
 	}
-	contentType := http.DetectContentType(data)
-	if contentType != "image/jpeg" && contentType != "image/png" {
+	// 格式由標頭判斷（image.DecodeConfig 的格式名稱），只讀寬高、不解碼像素
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if errors.Is(err, image.ErrFormat) || err == nil && format != "jpeg" && format != "png" {
 		return Image{}, &InvalidError{"UNSUPPORTED_IMAGE", "file", "只接受 JPEG 或 PNG"}
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return Image{}, &InvalidError{"UNSUPPORTED_IMAGE", "file", "無法讀取影像：" + err.Error()}
 	}
+	if int64(cfg.Width)*int64(cfg.Height) > MaxImagePixels {
+		return Image{}, &InvalidError{"IMAGE_TOO_LARGE", "file", fmt.Sprintf(
+			"影像像素過多（%d×%d，上限 %d 百萬像素），請先縮小", cfg.Width, cfg.Height, MaxImagePixels/1_000_000)}
+	}
+	contentType := "image/" + format
 	sum := sha256.Sum256(data)
 	return Image{SHA256: sum[:], ContentType: contentType, Width: cfg.Width, Height: cfg.Height, UploadedAt: time.Now()}, nil
 }

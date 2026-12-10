@@ -3,10 +3,14 @@ package coldstart_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/your-org/diet-app/api/internal/coldstart"
@@ -390,5 +394,66 @@ func TestUploadLabelSucceedsWhenReadingFails(t *testing.T) {
 	img, ok := sub.Image(coldstart.KindLabel)
 	if !ok || img.Preprocess.Error == "" || sub.Draft.Nutrition != nil {
 		t.Errorf("照片 = %+v、草稿 = %+v", img, sub.Draft)
+	}
+}
+
+// pngHeader 是只有標頭（IHDR）的 PNG：宣稱的寬高任意，沒有像素資料。
+func pngHeader(w, h uint32) []byte {
+	ihdr := binary.BigEndian.AppendUint32(nil, w)
+	ihdr = binary.BigEndian.AppendUint32(ihdr, h)
+	ihdr = append(ihdr, 8, 0, 0, 0, 0) // 8 位元灰階
+	chunk := append([]byte("IHDR"), ihdr...)
+	out := []byte("\x89PNG\r\n\x1a\n")
+	out = binary.BigEndian.AppendUint32(out, uint32(len(ihdr)))
+	out = append(out, chunk...)
+	return binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(chunk))
+}
+
+func TestUploadImageRejectsTooManyPixelsBeforePreprocess(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv()
+	sub, _ := e.svc.Create(ctx, user)
+
+	var invalid *coldstart.InvalidError
+	_, err := e.svc.UploadImage(ctx, sub.ID, coldstart.KindLabel, pngHeader(20000, 20000))
+	if !errors.As(err, &invalid) || invalid.Code != "IMAGE_TOO_LARGE" || !strings.Contains(invalid.Message, "20000×20000") {
+		t.Fatalf("像素過多：%v", err)
+	}
+	// 沒有存進物件儲存，也沒有送去前處理
+	if keys := e.objects.Keys(); len(keys) != 0 {
+		t.Errorf("物件 = %v", keys)
+	}
+	// 剛好在上限內的仍可上傳（只看標頭；這裡用小圖代表）
+	if _, err := e.svc.UploadImage(ctx, sub.ID, coldstart.KindLabel, pngBytes(t, 40, 30)); err != nil {
+		t.Errorf("一般照片：%v", err)
+	}
+}
+
+func TestUploadImageDetectsFormatFromHeader(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv()
+	sub, _ := e.svc.Create(ctx, user)
+
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 20, 10)), nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.svc.UploadImage(ctx, sub.ID, coldstart.KindFront, buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img := got.Images[0]; img.ContentType != "image/jpeg" || img.Width != 20 || img.Height != 10 {
+		t.Errorf("JPEG：%+v", img)
+	}
+
+	var invalid *coldstart.InvalidError
+	for name, data := range map[string][]byte{
+		"GIF":          []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00;"),
+		"文字":           []byte("not an image at all"),
+		"PNG 簽章但標頭不完整": []byte("\x89PNG\r\n\x1a\n\x00\x00"),
+	} {
+		if _, err := e.svc.UploadImage(ctx, sub.ID, coldstart.KindFront, data); !errors.As(err, &invalid) || invalid.Code != "UNSUPPORTED_IMAGE" {
+			t.Errorf("%s：%v", name, err)
+		}
 	}
 }
