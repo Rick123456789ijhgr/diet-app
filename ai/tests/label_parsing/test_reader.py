@@ -277,3 +277,12 @@ def test_synthetic_label_has_both_columns():
     assert r.columns == tuple(LABEL_TRUTH["columns"])
     assert LabelReadWarning.LABEL_BASIS_UNKNOWN not in r.warnings
     assert all(c.passed for c in r.checks), r.checks
+
+
+def test_serving_rel_tol_is_marked_unused():
+    # 淨重尚未解析，「每份×份數＝淨重」的檢查不會執行：不可列為可校準，表單說明要寫明（AI-5）
+    from dietai.preprocess.config import param_info
+
+    info = param_info(LabelReadConfig)["serving_rel_tol"]
+    assert not info.calibrate
+    assert info.help.startswith("尚未使用")

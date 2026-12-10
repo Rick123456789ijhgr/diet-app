@@ -15,7 +15,7 @@ import numpy as np
 import numpy.typing as npt
 
 from dietai import synthetic
-from dietai.preprocess.config import param, param_info
+from dietai.preprocess.config import check_finite, check_param_ranges, param, param_info
 from dietai.preprocess.ops import rotation_matrix
 from dietai.preprocess.types import Image
 
@@ -172,7 +172,13 @@ class Degradation:
     )
 
     def __post_init__(self) -> None:
-        """只擋會讓退化函式出錯或無意義的值；``param()`` 的 min／max 只用於表單，不在此強制。"""
+        """擋下會讓退化函式出錯、無意義或耗盡資源的值；不合法時丟 ``ValueError``。
+
+        除了種子，各欄位都須落在 ``param()`` 的 min／max（表單範圍）內，NaN 與 ±inf 一律不收：
+        例如 ``blur_sigma`` 過大會配置巨大的核，``gain`` 為 Infinity 會輸出全白影像。
+        """
+        check_finite(self)
+        check_param_ranges(self, skip=("seed",))
         if not 0 < self.scale <= 1:
             raise ValueError(f"scale 必須介於 0（不含）與 1，收到 {self.scale}")
         for name in (

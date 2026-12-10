@@ -2,6 +2,7 @@ package coldstart
 
 import (
 	"strconv"
+	"strings"
 )
 
 // labelNutrients 把讀取結果的欄位名稱對到草稿的營養素欄位與應有的單位。
@@ -27,6 +28,8 @@ var labelNutrients = map[string]struct {
 //   - per_100g、per_100ml 都填到 Per100；兩者同時出現時無法對應到單一基準，不填 Per100。
 //   - 單位不符、數值無法解析或超出草稿允許範圍的格略過（與 validateDraft 相同的範圍）。
 //   - content_unit 空著時，依每 100 公克／毫升欄（沒有時依每份量的單位）填 g 或 ml。
+//   - content_unit 已填、但與標示的單位不同時（草稿 ml、標示每 100 公克），不填每 100 的數值與份量：
+//     基準不一致，照填會存成錯誤的基準，交給人核對。
 //
 // 數值由十進位字串直接轉成 float64（"2.1" → 2.1），與組員手動輸入的精度相同。
 func prefillFromLabel(d Draft, r *LabelReading) Draft {
@@ -45,11 +48,20 @@ func prefillFromLabel(d Draft, r *LabelReading) Draft {
 	case has[LabelPer100ml] && !has[LabelPer100g]:
 		per100Unit = "ml"
 	}
+	// 草稿已有單位時，只接受單位相同的每 100 欄與份量
+	draftUnit := ""
+	if !blank(d.ContentUnit) {
+		draftUnit = strings.TrimSpace(*d.ContentUnit)
+	}
+	unitOK := func(u string) bool { return draftUnit == "" || u == draftUnit }
+	if !unitOK(per100Unit) {
+		per100Unit = ""
+	}
 
 	for _, c := range r.Cells {
 		switch c.Field {
 		case "serving_size":
-			if (c.Unit == "g" || c.Unit == "ml") && out.ServingSize == nil {
+			if (c.Unit == "g" || c.Unit == "ml") && unitOK(c.Unit) && out.ServingSize == nil {
 				if v, ok := parseCell(c.Value, false); ok {
 					out.ServingSize = &v
 				}
@@ -111,7 +123,8 @@ func draftNutrition(d *Draft) *NutritionDraft {
 	return d.Nutrition
 }
 
-// parseCell 把十進位字串轉成數值；範圍同 validateDraft（allowZero 為假時須大於 0）。
+// parseCell 把十進位字串轉成數值；範圍同 validateDraft（allowZero 為假時須大於 0，最多兩位小數）。
+// 不合法的讀值（例如三位小數）不預填，交給人輸入。
 func parseCell(s string, allowZero bool) (float64, bool) {
 	v, err := strconv.ParseFloat(s, 64)
 	if err != nil || !inRange(v, allowZero) {

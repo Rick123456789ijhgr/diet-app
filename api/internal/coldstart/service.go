@@ -370,6 +370,11 @@ func apply(ctx context.Context, tx Tx, sub Submission, userID string, req Confir
 		if gtin != "" && gtin != p.GTIN {
 			return "", &InvalidError{"BARCODE_MISMATCH", "barcode", "草稿的條碼與指定產品不同"}
 		}
+		// 修正數值時，每 100 的基準由產品的單位決定；草稿寫 ml、產品是 g 時照樣存入會讓基準錯誤
+		if req.Mode == ModeReviseNutrition && !blank(d.ContentUnit) && strings.TrimSpace(*d.ContentUnit) != p.ContentUnit {
+			return "", &InvalidError{"UNIT_MISMATCH", "content_unit",
+				fmt.Sprintf("草稿的單位（%s）與產品的單位（%s）不同，每 100 的數值基準不一致", strings.TrimSpace(*d.ContentUnit), p.ContentUnit)}
+		}
 		product = &p
 	}
 

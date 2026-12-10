@@ -1179,7 +1179,8 @@ function LabelResultView({
                 {
                   name: '找不到',
                   color: PALETTE[2]!,
-                  // 不用「找不到標示表格框」警告的比例：關閉定位時沒有警告，但同樣找不到
+                  // 不用「找不到標示表格框」警告的比例：關閉定位時沒有警告，但同樣找不到。
+                  // 三者互斥、相加為 1，由 1 減去另外兩個推出（workbench/CLAUDE.md 允許的例外）
                   points: r.rates.map((x) => ({ x: x.level, y: Math.max(0, 1 - x.rate - x.off) })),
                 },
                 {

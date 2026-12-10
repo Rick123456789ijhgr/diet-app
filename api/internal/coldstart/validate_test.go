@@ -1,6 +1,9 @@
 package coldstart
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func n(v ...float64) Nutrients {
 	p := func(x float64) *float64 { return &x }
@@ -54,6 +57,58 @@ func TestRound2(t *testing.T) {
 	for in, want := range map[float64]float64{1.005: 1, 1.006: 1.01, 2.346: 2.35, 0: 0} {
 		if got := Round2(in); got != want {
 			t.Errorf("Round2(%v) = %v，預期 %v", in, got, want)
+		}
+	}
+}
+
+// 數值不替人捨入（第二輪審查 CS-3）：float64 捨入方向不固定，-0.004 也會被捨成 0 而通過，
+// 所以超過兩位小數或負值一律拒絕，人看到的就是要存的值。
+func TestValidateDraftRejectsMoreThanTwoDecimalsAndNegatives(t *testing.T) {
+	p := func(x float64) *float64 { return &x }
+	tests := []struct {
+		v    float64
+		want bool // 是否合法
+	}{
+		{1.005, false},
+		{0.285, false},
+		{2.675, false},
+		{-0.004, false},
+		{0.001, false},
+		{-1, false},
+		{0, true},
+		{2.68, true},
+		{0.1, true},
+		{1.5, true},
+		{99999999.99, true},
+		{100000000, false},
+	}
+	for _, tt := range tests {
+		d := Draft{Nutrition: &NutritionDraft{Per100: &Nutrients{SodiumMg: p(tt.v)}}}
+		err := validateDraft(d)
+		if (err == nil) != tt.want {
+			t.Errorf("sodium_mg=%v：err=%v，預期合法=%v", tt.v, err, tt.want)
+		}
+		var ie *InvalidError
+		if err != nil && (!errors.As(err, &ie) || ie.Code != "INVALID_DRAFT" || ie.Field != "nutrition.per_100.sodium_mg") {
+			t.Errorf("sodium_mg=%v：錯誤 = %#v", tt.v, err)
+		}
+	}
+	// 必須大於 0 的欄位：0 與三位小數都拒絕
+	for _, v := range []float64{0, 30.125, -5} {
+		if err := validateDraft(Draft{ServingSize: p(v)}); err == nil {
+			t.Errorf("serving_size=%v 應被拒絕", v)
+		}
+	}
+	if err := validateDraft(Draft{ServingSize: p(30.5)}); err != nil {
+		t.Errorf("serving_size=30.5：%v", err)
+	}
+}
+
+// 預填同樣不收三位小數與負值：不合法的讀值不填，交給人輸入。
+func TestParseCellUsesSameRange(t *testing.T) {
+	for s, want := range map[string]bool{"1.005": false, "-0.004": false, "2.1": true, "0": true, "0.50": true} {
+		if _, ok := parseCell(s, true); ok != want {
+			t.Errorf("parseCell(%q) ok=%v，預期 %v", s, ok, want)
 		}
 	}
 }
