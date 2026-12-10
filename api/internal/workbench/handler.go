@@ -102,7 +102,7 @@ func NewHTTPHandler(svc *Service, opts Options) http.Handler {
 				logger.ErrorContext(r.Context(), "workbench",
 					"request_id", requestid.From(r.Context()), "path", r.URL.Path, "err", err)
 			}
-			writeError(w, e)
+			writeError(w, publicError(e, r))
 		},
 	})
 	mux := http.NewServeMux()
