@@ -2,6 +2,7 @@
 
 import json
 
+import cv2
 import numpy as np
 import pytest
 
@@ -256,6 +257,96 @@ def test_decode_image_rejects_too_many_pixels(monkeypatch):
     monkeypatch.setattr(images, "MAX_DECODE_PIXELS", 599)
     with pytest.raises(ValueError, match="像素過多"):
         images.decode_image(data)
+
+
+def test_header_size_reads_png_and_jpeg_without_decoding():
+    from dietai.devtools import images
+
+    img = np.zeros((20, 30, 3), dtype=np.uint8)
+    assert images.header_size(images.encode_png(img)) == (30, 20)
+    assert images.header_size(images.encode_jpeg(img)) == (30, 20)
+    assert images.header_size(cv2.imencode(".bmp", img)[1].tobytes()) is None
+    assert images.header_size(b"") is None
+    assert images.header_size(b"\xff\xd8\xff") is None
+
+
+def _png_header(width: int, height: int) -> bytes:
+    """只有標頭（IHDR）的 PNG：宣稱的尺寸任意，沒有像素資料。"""
+    ihdr = width.to_bytes(4, "big") + height.to_bytes(4, "big") + b"\x08\x02\x00\x00\x00"
+    return b"\x89PNG\r\n\x1a\n" + (13).to_bytes(4, "big") + b"IHDR" + ihdr + b"\x00" * 4
+
+
+def _jpeg_header(width: int, height: int) -> bytes:
+    """SOI、一段 APP0、SOF0：宣稱的尺寸任意，沒有像素資料。"""
+    app0 = b"\xff\xe0" + (16).to_bytes(2, "big") + b"JFIF\x00" + b"\x00" * 9
+    sof = b"\xff\xc0" + (17).to_bytes(2, "big") + b"\x08"
+    sof += height.to_bytes(2, "big") + width.to_bytes(2, "big") + b"\x03" + b"\x00" * 9
+    return b"\xff\xd8" + app0 + sof
+
+
+@pytest.mark.parametrize("make", [_png_header, _jpeg_header])
+def test_decode_image_rejects_huge_header_before_decoding(make, monkeypatch):
+    from dietai.devtools import images
+
+    data = make(20000, 20000)
+    assert images.header_size(data) == (20000, 20000)
+
+    def no_decode(*_args):
+        raise AssertionError("宣稱的像素數超過上限時不應解碼")
+
+    monkeypatch.setattr(images.cv2, "imdecode", no_decode)
+    with pytest.raises(ValueError, match="像素過多（20000×20000"):
+        images.decode_image(data)
+
+
+@pytest.mark.parametrize("data", [b"", b"not an image", b"\x89PNG\r\n\x1a\n"])
+def test_decode_image_bad_bytes_raise_value_error(data):
+    from dietai.devtools import images
+
+    # 空的位元組等讓 OpenCV 丟 cv2.error 的輸入也是 ValueError（gRPC 回 IMAGE_DECODE_FAILED）
+    with pytest.raises(ValueError):
+        images.decode_image(data)
+
+
+def _run(code: str, **env_patch: str) -> str:
+    import os
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if k != "OPENCV_IO_MAX_IMAGE_PIXELS"}
+    env.update(env_patch)
+    return subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def test_server_package_sets_opencv_pixel_limit_before_cv2():
+    from dietai import server
+    from dietai.devtools import images
+
+    assert server.OPENCV_MAX_IMAGE_PIXELS == images.MAX_DECODE_PIXELS
+    # 載入 dietai.server 就設定環境變數，而且這時還沒載入 cv2（OpenCV 只在 import 時讀取）
+    out = _run(
+        "import sys, os, dietai.server\n"
+        "print(os.environ['OPENCV_IO_MAX_IMAGE_PIXELS'], 'cv2' in sys.modules)"
+    )
+    assert out == f"{images.MAX_DECODE_PIXELS} False"
+
+
+def test_opencv_pixel_limit_rejects_formats_without_header_check():
+    # 以較小的上限驗證機制：BMP 沒有標頭檢查，由 OpenCV 擋下，cv2.error 轉成 ValueError
+    out = _run(
+        "import dietai.server, cv2, numpy as np\n"
+        "from dietai.devtools.images import decode_image\n"
+        "bmp = cv2.imencode('.bmp', np.zeros((101, 100, 3), np.uint8))[1].tobytes()\n"
+        "try:\n"
+        "    decode_image(bmp)\n"
+        "    print('decoded')\n"
+        "except ValueError:\n"
+        "    print('rejected')\n",
+        OPENCV_IO_MAX_IMAGE_PIXELS="10000",
+    )
+    assert out == "rejected"
 
 
 def test_store_encodes_jpeg_once():
