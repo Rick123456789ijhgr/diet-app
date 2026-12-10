@@ -79,6 +79,23 @@ def test_put_image(uploaded):
     assert uploaded.truth_json == ""
 
 
+def test_put_image_rejects_test_split_photo(start_server, tmp_path):
+    """上傳內容與測試集照片位元組相同時回 SPLIT_LOCKED；其他影像照常上傳（規則 7）。"""
+    locked = encode_png(SMALL)
+    folder = tmp_path / "splits" / "test" / "o_a01"
+    folder.mkdir(parents=True)
+    (folder / "x.png").write_bytes(locked)
+    server = start_server(dev_tools=True, test_split_roots=(tmp_path,))
+    stub = workbench_pb2_grpc.WorkbenchServiceStub(server.channel)
+    _expect_error(
+        lambda: stub.PutImage(workbench_pb2.PutImageRequest(encoded=locked)),
+        grpc.StatusCode.PERMISSION_DENIED,
+        "SPLIT_LOCKED",
+    )
+    other = encode_png(label_scene(240, 320, seed=2))
+    assert stub.PutImage(workbench_pb2.PutImageRequest(encoded=other)).image.image_id
+
+
 def test_put_image_rejects_garbage(wb):
     _expect_error(
         lambda: wb.PutImage(workbench_pb2.PutImageRequest(encoded=b"not an image")),

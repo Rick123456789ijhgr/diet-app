@@ -11,6 +11,9 @@
 - ``AI_OCR_TIMEOUT``：每張影像 OCR 的秒數上限，預設 30。逾時的請求回 ``UNAVAILABLE``／
   ``OCR_UNAVAILABLE``；PaddleOCR 的工作行程會被終止，下一次請求再重新啟動。
 - ``AI_OCR_START_TIMEOUT``：PaddleOCR 工作行程啟動（載入模型，首次還要下載）的秒數上限，預設 300。
+- ``WORKBENCH_TEST_SPLIT_ROOTS``：開發模式下，工作台上傳的影像會與這些資料夾中 ``splits/test``
+  的照片比對 SHA-256，相同時回 ``SPLIT_LOCKED``（規則 7）。預設只掃 ``research/data``；
+  照片放在專案外時以 ``os.pathsep``（Windows 為 ``;``）分隔追加。
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ from pathlib import Path
 
 from dietai.adapters.cache import FileCache
 from dietai.adapters.ocr import CachedOcr, LockedOcr, make_engine
+from dietai.devtools.split_guard import roots_from_env
 from dietai.label_parsing.ocr import OcrEngine
 from dietai.server.app import create_server
 
@@ -97,7 +101,12 @@ async def serve(listen: str, dev_tools: bool, ocr: OcrSetup) -> None:
     ``listen`` 為 ``host:port``；``dev_tools`` 為真時另註冊 ``WorkbenchService``
     （見 ``create_server``）；``ocr`` 由 ``ocr_from_env`` 建立。
     """
-    server = await create_server(dev_tools, ocr=ocr.engine, ocr_error=ocr.error)
+    server = await create_server(
+        dev_tools,
+        ocr=ocr.engine,
+        ocr_error=ocr.error,
+        test_split_roots=roots_from_env(os.environ),
+    )
     # 不使用 TLS；預設只監聽本機回送位址，呼叫端為 Go 主伺服器（ADR 0003）
     server.add_insecure_port(listen)
     await server.start()

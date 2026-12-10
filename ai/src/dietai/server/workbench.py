@@ -28,6 +28,7 @@ from dietai.devtools.degradations import Degradation
 from dietai.devtools.images import decode_image, load_image
 from dietai.devtools.scenes import POSITIONAL_TRUTH_KEYS, SceneError, synthesize
 from dietai.devtools.schema import config_schemas
+from dietai.devtools.split_guard import TestSplitHashes
 from dietai.devtools.store import ImageStore, StoredImage
 from dietai.devtools.views import (
     exposure_overlay,
@@ -75,8 +76,15 @@ _SIMPLE_VIEWS: dict[str, tuple[type[Any], str, Callable[[Image, Any], Image]]] =
 class WorkbenchServicer(workbench_pb2_grpc.WorkbenchServiceServicer):
     """工作台 gRPC 服務；所有影像經同一個 ``ImageStore`` 以 ID 往返，避免重複傳送大圖。"""
 
-    def __init__(self, store: ImageStore, label: LabelServicer | None = None) -> None:
+    def __init__(
+        self,
+        store: ImageStore,
+        label: LabelServicer | None = None,
+        test_split: TestSplitHashes | None = None,
+    ) -> None:
         self._store = store
+        # 上傳內容的測試集鎖定；None 時不檢查（只供測試）
+        self._test_split = test_split
         # 營養標示讀取與 LabelService 共用同一個 servicer（同一個 OCR 引擎與快取）
         self._label = label
 
@@ -116,7 +124,12 @@ class WorkbenchServicer(workbench_pb2_grpc.WorkbenchServiceServicer):
 
     @unary
     def PutImage(self, request: workbench_pb2.PutImageRequest) -> workbench_pb2.PutImageResponse:
-        """解碼上傳的影像檔並存進暫存區；無法解碼時回 ``IMAGE_DECODE_FAILED``（欄位 encoded）。"""
+        """解碼上傳的影像檔並存進暫存區；無法解碼時回 ``IMAGE_DECODE_FAILED``（欄位 encoded）。
+
+        與測試集照片位元組相同時回 ``SPLIT_LOCKED``（``devtools.split_guard``，規則 7）。
+        """
+        if self._test_split is not None:
+            self._test_split.check(request.encoded)
         try:
             img = decode_image(request.encoded)
         except ValueError as exc:
