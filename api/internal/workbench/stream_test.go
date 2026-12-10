@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -274,5 +275,50 @@ func TestSSEWriteFailureAfterHeadersOnlyLogs(t *testing.T) {
 			w, logs := serveFailing(t, NewService(ai), tt.cancel, http.MethodPost, "/workbench/v1/dev/batches", `{"folder":"x"}`)
 			assertOnlyLogged(t, w, logs, tt.wantLevel)
 		})
+	}
+}
+
+// slowEvents 每隔 delay 送出一筆，共 n 筆；請求的 context 被取消時回傳錯誤。
+type slowEvents struct {
+	ctx   context.Context
+	n     int
+	delay time.Duration
+}
+
+func (e *slowEvents) Next() (string, error) {
+	if e.n == 0 {
+		return "", io.EOF
+	}
+	select {
+	case <-time.After(e.delay):
+	case <-e.ctx.Done():
+		return "", e.ctx.Err()
+	}
+	e.n--
+	return `{"type":"row"}`, nil
+}
+
+// 伺服器設了 ReadTimeout（cmd/server）：SSE 串流比讀取期限長時，請求的 context 不可被取消。
+// Go 1.26 的 ReadTimeout 只限制讀取請求、不會取消處理中的請求；這個測試防止日後行為改變時，
+// 長時間的批次在讀取期限到期時被中斷。
+func TestSSEOutlivesServerReadTimeout(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = sseResponse{events: &slowEvents{ctx: r.Context(), n: 6, delay: 60 * time.Millisecond}}.write(w)
+	}))
+	srv.Config.ReadTimeout = 100 * time.Millisecond
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	resp, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(body), "data: "); got != 6 || strings.Contains(string(body), "event: error") {
+		t.Errorf("收到 %d 筆；本文：\n%s", got, body)
 	}
 }

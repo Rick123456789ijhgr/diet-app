@@ -70,3 +70,15 @@ func TestAdd(t *testing.T) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
+
+func TestNonFiniteAmountIsRejected(t *testing.T) {
+	n := Nutrients{EnergyKcal: 100}
+	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if _, err := FromPer100g(n, v); !errors.Is(err, ErrInvalidAmount) {
+			t.Errorf("FromPer100g(%v)：%v", v, err)
+		}
+		if _, err := FromServings(n, v); !errors.Is(err, ErrInvalidAmount) {
+			t.Errorf("FromServings(%v)：%v", v, err)
+		}
+	}
+}

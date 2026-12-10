@@ -23,3 +23,14 @@ func TestListenAddr(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTPServerTimeouts(t *testing.T) {
+	srv := newHTTPServer(":0", nil)
+	// 不需登入的端點不可被慢速連線無限期佔住；SSE 需要沒有 WriteTimeout
+	if srv.ReadHeaderTimeout <= 0 || srv.ReadTimeout <= 0 || srv.IdleTimeout <= 0 {
+		t.Errorf("逾時：header=%v read=%v idle=%v", srv.ReadHeaderTimeout, srv.ReadTimeout, srv.IdleTimeout)
+	}
+	if srv.WriteTimeout != 0 {
+		t.Errorf("WriteTimeout = %v，SSE 串流不可設寫入期限", srv.WriteTimeout)
+	}
+}
