@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dietai.devtools.best_flow import INPUTS, MARKER, resolve_run
-from dietai.devtools.images import PathNotFoundError, guard_path
+from dietai.devtools.images import PathNotFoundError, guard_path, is_test_split
 from dietai.devtools.rename_log import apply_renames, undo_renames
 from dietai.evaluation import read_manifest
 from dietai.evaluation.best_flow import TruthSource, normalize_truth, read_truth
@@ -85,9 +85,21 @@ def _with_suffix(name: str, i: int) -> str:
     return f"{p.stem}_{i}{p.suffix}"
 
 
+def _plain_name(name: str) -> bool:
+    """圖片 ID 是否為單純的檔名（不含路徑分隔字元，也不是 ``.``、``..``）。"""
+    return name not in ("", ".", "..") and "/" not in name and "\\" not in name
+
+
 def _find(folder: Path, name: str, recursive: bool) -> list[Path]:
+    """在資料夾（遞迴時含子資料夾）找檔名完全相同的檔案。
+
+    名稱逐檔比對，不當成 glob 樣式：``IMG[1].jpg`` 的 ``[1]`` 不會對到 ``IMG1.jpg``。
+    測試集裡的檔案一律不列入（規則 7），找到的檔案另由 ``plan`` 經 ``guard_path`` 檢查。
+    """
     if recursive:
-        return sorted(p for p in folder.rglob(name) if p.is_file())
+        return sorted(
+            p for p in folder.rglob("*") if p.name == name and p.is_file() and not is_test_split(p)
+        )
     p = folder / name
     return [p] if p.is_file() else []
 
@@ -134,13 +146,19 @@ def plan(
                     Rename(item.id, truth, source, None, None, "ambiguous", "同名的上傳，無法對應")
                 )
                 continue
+            # 含路徑分隔字元的 ID（例如 ../x.jpg）會跳出指定的資料夾，一律不處理
+            if not _plain_name(item.id):
+                note = "圖片 ID 不是單純的檔名"
+                out.append(Rename(item.id, truth, source, None, None, "missing", note))
+                continue
             found = _find(base, item.id, recursive)
             if len(found) != 1:
                 status = "missing" if not found else "ambiguous"
                 note = "資料夾中找不到這個檔名" if not found else f"有 {len(found)} 個同名檔案"
                 out.append(Rename(item.id, truth, source, None, None, status, note))
                 continue
-            src = found[0]
+            # 符號連結等繞進測試集的情況由 guard_path 擋下（解析後的實際路徑）
+            src = guard_path(found[0])
         else:
             src = guard_path(item.image)
             if not src.is_file():
