@@ -21,6 +21,7 @@ from dietai.evaluation import (
     FEATURES_FILE,
     Outcome,
     grouping_columns,
+    is_test_row,
     list_method_runs,
     list_runs,
     load_arms,
@@ -89,6 +90,8 @@ def list_runs_json(root: str) -> dict[str, Any]:
 def run_json(run_dir: str) -> dict[str, Any]:
     """一次執行的完整彙整：各基準組的整體成功率、各標籤分組、成功階、失敗影像與其嘗試紀錄。
 
+    失敗影像與嘗試紀錄只列 dev 的影像；測試集的失敗只回傳筆數（``locked_failures``）。
+
     「每個方法都執行」的資料夾改回傳自適應策略的結果（``devtools.adaptive``，``mode`` 為
     ``methods``）。
     """
@@ -102,7 +105,11 @@ def run_json(run_dir: str) -> dict[str, Any]:
     groups = list(grouping_columns(tags))
     # 依結果中首次出現的順序去重複（保留執行時的實驗組順序）
     arms = list(dict.fromkeys(r["arm"] for r in rows))
-    # 失敗列只挑介面需要的欄位（含各標籤欄），缺的欄位補空字串
+    # 失敗列只挑介面需要的欄位（含各標籤欄），缺的欄位補空字串。
+    # 測試集的列不列出逐張明細（規則 7：逐張失敗型態就是調整順序與門檻的依據），
+    # 只計入上面的彙整數字；介面以 locked_failures 顯示被鎖住的筆數
+    failed = [r for r in rows if r["outcome"] in FAILURES]
+    visible = [r for r in failed if not is_test_row(r)]
     failures = [
         {
             k: r.get(k, "")
@@ -118,8 +125,7 @@ def run_json(run_dir: str) -> dict[str, Any]:
                 *tags,
             )
         }
-        for r in rows
-        if r["outcome"] in FAILURES
+        for r in visible
     ]
     return {
         "name": folder.name,
@@ -139,6 +145,7 @@ def run_json(run_dir: str) -> dict[str, Any]:
         "by_tag": {t: summarize(rows, (t,)) for t in groups},
         "rescues": rescue_counts(rows, meta.get("arms", ())),
         "failures": failures,
+        "locked_failures": len(failed) - len(visible),
         "attempts": _failure_attempts(folder, {(f["arm"], f["id"]) for f in failures}),
     }
 

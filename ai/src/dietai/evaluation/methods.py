@@ -343,7 +343,7 @@ def methods_in(rows: Sequence[Mapping[str, str]], arm: str | None = None) -> tup
 
 def is_test_row(row: Mapping[str, str]) -> bool:
     """結果列是否屬於鎖定的測試集（規則同 ``ManifestItem.is_test``）。"""
-    return row["split"].lower() == TEST_SPLIT or is_test_split(row["image"])
+    return row.get("split", "").lower() == TEST_SPLIT or is_test_split(row.get("image", ""))
 
 
 def _check_methods(variants: Sequence[_Variant], methods: Sequence[str]) -> None:

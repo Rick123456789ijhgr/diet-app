@@ -89,7 +89,8 @@ interface Failure {
  * - by_tag：以分組條件為鍵，值為「實驗組 × 該條件各值」的彙整列。
  * - rescues：各實驗組成功於哪一階（rung）的影像數。
  * - attempts：每張影像每一階的嘗試紀錄（欄位不固定，原樣以表格顯示）。
- * - meta.include_test：納入測試集時不可檢視失敗影像（測試集鎖定，見根目錄 CLAUDE.md 規則 7）。
+ * - meta.include_test：納入測試集的正式實驗（測試集鎖定，見根目錄 CLAUDE.md 規則 7）。
+ * - failures、attempts 只含 dev 的影像；測試集的失敗只計入彙整，筆數為 locked_failures。
  */
 interface Run {
   name: string
@@ -105,6 +106,8 @@ interface Run {
   by_tag: Record<string, Summary[]>
   rescues: { arm: string; rung: string; count: number }[]
   failures: Failure[]
+  /** 測試集的失敗筆數（不列逐張明細；舊版後端沒有此欄） */
+  locked_failures?: number
   attempts: Record<string, string>[]
 }
 
@@ -442,7 +445,8 @@ function RunView({ data, base, group }: { data: Run; base: string; group: string
       {data.meta.include_test && (
         <div className="bg-warn-soft text-warn flex shrink-0 items-start gap-1.5 rounded-card px-4 py-2.5 text-xs">
           <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          此執行納入測試集（正式實驗），失敗影像不提供檢視。
+          此執行納入測試集（正式實驗）：測試集只顯示彙整數字，失敗清單只列 dev
+          的影像，且不提供影像檢視。
         </div>
       )}
       <ReadoutBlock title="這次執行">
@@ -619,6 +623,11 @@ function Failures({ data }: { data: Run }) {
     : []
   return (
     <>
+      {!!data.locked_failures && (
+        <p className="text-muted shrink-0 px-1 pb-2 text-xs">
+          測試集的 {data.locked_failures} 筆失敗已鎖定：只計入彙整數字，不列逐張明細。
+        </p>
+      )}
       <div className="flex shrink-0 flex-wrap items-end gap-3 px-1 pb-3">
         <Select
           label="實驗組"
