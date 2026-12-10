@@ -28,6 +28,7 @@ __all__ = [
     "encode_jpeg",
     "encode_png",
     "guard_path",
+    "header_size",
     "is_test_split",
     "list_images",
     "load_image",
@@ -58,6 +59,47 @@ def guard_path(path: str | Path) -> Path:
     return resolved
 
 
+# JPEG 中帶有影像寬高的 SOF 標記（C4 DHT、C8 JPG、CC DAC 不是）
+_JPEG_SOF = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+
+
+def header_size(data: bytes) -> tuple[int, int] | None:
+    """只讀 PNG／JPEG 標頭取得（寬, 高），不解碼像素；其他格式或標頭不完整時回傳 ``None``。
+
+    用於在解碼前擋下宣稱極大尺寸的影像（decompression bomb）：可高度壓縮的 PNG 不到 1 MB
+    就能宣稱上億像素，解碼後才檢查時記憶體峰值已經發生。
+    """
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR" and len(data) >= 24:
+        return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    if data[:2] != b"\xff\xd8":
+        return None
+    i = 2
+    while i + 4 <= len(data):
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker == 0xFF:  # 填充位元組
+            i += 1
+            continue
+        if marker == 0x01 or 0xD0 <= marker <= 0xD8:  # 沒有長度欄位的標記
+            i += 2
+            continue
+        if marker in _JPEG_SOF:
+            if i + 9 > len(data):
+                return None
+            height = int.from_bytes(data[i + 5 : i + 7], "big")
+            width = int.from_bytes(data[i + 7 : i + 9], "big")
+            return width, height
+        i += 2 + int.from_bytes(data[i + 2 : i + 4], "big")
+    return None
+
+
+def _too_many_pixels(w: int, h: int) -> ValueError:
+    return ValueError(
+        f"影像像素過多（{w}×{h}，上限 {MAX_DECODE_PIXELS // 1_000_000} 百萬像素），請先縮小"
+    )
+
+
 def decode_image(data: bytes) -> Image:
     """把影像檔位元組解碼為 BGR ``uint8``；無法解碼或像素數超過 ``MAX_DECODE_PIXELS`` 時丟
     ``ValueError``（gRPC 外殼回應 ``IMAGE_DECODE_FAILED``）。
@@ -65,17 +107,27 @@ def decode_image(data: bytes) -> Image:
     ``IMREAD_COLOR`` 一律輸出 3 通道（灰階擴成三通道、透明通道捨棄），後續前處理只需
     處理一種格式。上傳的檔案大小由 gRPC 訊息上限（``server/app.py`` 的 ``MAX_MESSAGE_BYTES``）
     與 Go 端的上傳上限把關；像素數上限防止極端壓縮的影像（decompression bomb）解碼後占用
-    大量記憶體並拖垮後續前處理。檢查在解碼後進行（OpenCV 沒有只讀標頭的 API），解碼當下的
-    峰值由 OpenCV 內建的 ``OPENCV_IO_MAX_IMAGE_PIXELS``（預設 2^30 像素）限制。
+    大量記憶體並拖垮後續前處理。
+
+    像素數分三層把關：PNG／JPEG（正式路徑只收這兩種）在解碼前以 ``header_size`` 讀標頭檢查；
+    其他格式由 OpenCV 的 ``OPENCV_IO_MAX_IMAGE_PIXELS`` 在解碼時擋下（``dietai.server`` 載入時
+    設定，須在 import cv2 之前）；解碼後再檢查一次。OpenCV 解碼失敗丟的 ``cv2.error``
+    （例如空的位元組、超過上述上限）一律轉成 ``ValueError``。
     """
-    img = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if not data:
+        raise ValueError("影像是空的")
+    size = header_size(data)
+    if size is not None and size[0] * size[1] > MAX_DECODE_PIXELS:
+        raise _too_many_pixels(*size)
+    try:
+        img = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+    except cv2.error as exc:
+        raise ValueError(f"無法解碼影像：{getattr(exc, 'err', '') or exc}") from exc
     if img is None:
         raise ValueError("無法解碼影像，請確認檔案格式")
     h, w = img.shape[:2]
     if h * w > MAX_DECODE_PIXELS:
-        raise ValueError(
-            f"影像像素過多（{w}×{h}，上限 {MAX_DECODE_PIXELS // 1_000_000} 百萬像素），請先縮小"
-        )
+        raise _too_many_pixels(w, h)
     return np.asarray(img, dtype=np.uint8)
 
 
