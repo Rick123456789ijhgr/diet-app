@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -128,4 +129,76 @@ func TestHealthAndInvoice(t *testing.T) {
 	if resp.StatusCode != http.StatusNotImplemented {
 		t.Errorf("發票解析（Phase 3 未實作）= %d", resp.StatusCode)
 	}
+}
+
+// endlessJSON 產生一個不會結束的 JSON 字串本文（`{"left":"aaaa…`），並記錄被讀了多少位元組。
+type endlessJSON struct {
+	read   int64
+	prefix string
+}
+
+func (e *endlessJSON) Read(p []byte) (int, error) {
+	n := 0
+	for ; n < len(p); n++ {
+		if i := e.read + int64(n); i < int64(len(e.prefix)) {
+			p[n] = e.prefix[i]
+		} else {
+			p[n] = 'a'
+		}
+	}
+	e.read += int64(n)
+	if e.read > 4<<20 { // 安全閥：沒有上限時讀到 4 MiB 就結束，測試很快失敗
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func TestRequestBodyLimit(t *testing.T) {
+	mux := http.NewServeMux()
+	Register(mux, Options{})
+
+	t.Run("超過上限回 413 且不讀完本文", func(t *testing.T) {
+		body := &endlessJSON{prefix: `{"left":"`}
+		req := httptest.NewRequest(http.MethodPost, "/invoices/parse", body)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("狀態 = %d，want 413；本文 %s", rec.Code, rec.Body)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["code"] != "REQUEST_TOO_LARGE" {
+			t.Errorf("code = %v", got["code"])
+		}
+		// MaxBytesReader 讀到上限就停；多讀的部分只會是解碼器的一個緩衝區
+		if body.read > 2*MaxBodyBytes {
+			t.Errorf("讀了 %d 位元組，上限 %d", body.read, MaxBodyBytes)
+		}
+	})
+
+	t.Run("上限以內照常處理", func(t *testing.T) {
+		left := strings.Repeat("a", MaxBodyBytes-100)
+		req := httptest.NewRequest(http.MethodPost, "/invoices/parse",
+			strings.NewReader(`{"left":"`+left+`","right":""}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotImplemented {
+			t.Errorf("狀態 = %d，want 501（Phase 3 未實作）；本文 %s", rec.Code, rec.Body)
+		}
+	})
+
+	t.Run("JSON 格式錯誤仍是 400", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/invoices/parse", strings.NewReader(`{"left":`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "INVALID_REQUEST") {
+			t.Errorf("狀態 = %d；本文 %s", rec.Code, rec.Body)
+		}
+	})
 }

@@ -42,7 +42,8 @@
 | 文件 | 內容 | 狀態 |
 | --- | --- | --- |
 | [`reviews/module1-code-review.md`](reviews/module1-code-review.md) | 第一輪（M1）：模組一與工作台的疑似問題清單 | 已處理 |
-| [`reviews/round2-full-review-plan.md`](reviews/round2-full-review-plan.md) | 第二輪（M2）：全專案 code review 的方法與範圍（「M2」是第二輪，不是模組二） | 規劃中，尚未執行 |
+| [`reviews/round2-full-review-plan.md`](reviews/round2-full-review-plan.md) | 第二輪（M2）：全專案 code review 的方法與範圍（「M2」是第二輪，不是模組二） | 已執行 |
+| [`reviews/round2-full-review-findings.md`](reviews/round2-full-review-findings.md) | 第二輪（M2）：全專案問題清單（P1 9 項、P2 22 項、需確認 8 項，含 M1 回歸對照） | 待處理 |
 
 ## 工具
 
