@@ -823,6 +823,48 @@ export function resetBestFlow(listed = true) {
   bestFlowListed = listed
 }
 
+/** 標示讀取的假回應；located 為 false 時模擬定位失敗、判斷不出欄基準。 */
+export function labelReadResponse(located = true) {
+  const q = (value: string, unit: string) => ({ value, unit })
+  return {
+    image: artifact('ocr-in', 492, 832),
+    quad: located ? QUAD : [],
+    columns: located ? ['per_serving', 'per_100g'] : [],
+    cells: located
+      ? [
+          { field: 'servings', basis: '', value: '6', unit: '份' },
+          { field: 'protein', basis: 'per_serving', value: '2.1', unit: 'g' },
+          { field: 'protein', basis: 'per_100g', value: '7', unit: 'g' },
+        ]
+      : [{ field: 'servings', basis: '', value: '6', unit: '份' }],
+    fields: [
+      { field: 'servings', values: [q('6', '份')] },
+      { field: 'protein', values: [q('2.1', 'g'), q('7', 'g')] },
+    ],
+    lines: ['本包裝含 6 份', '蛋白質 2.1 公克 7.0 公克'],
+    boxes: [{ text: '蛋白質', x: 10, y: 20, w: 60, h: 18, score: 0.95 }],
+    checks: [{ rule: 'atwater', passed: false, detail: '標示 152、推算 120' }],
+    ocr_engine: 'fake-ocr 1.0',
+    warnings: located ? [] : ['LABEL_BASIS_UNKNOWN'],
+    steps: [],
+    truth: {
+      columns: ['per_serving', 'per_100g'],
+      correct: 1,
+      total: 2,
+      cells: [
+        {
+          field: 'protein',
+          column: 'per_serving',
+          expected: q('2.1', 'g'),
+          got: q('2.1', 'g'),
+          correct: true,
+        },
+        { field: 'sodium', column: 'per_100g', expected: q('417', 'mg'), correct: false },
+      ],
+    },
+  }
+}
+
 export const handlers = [
   ...coldstartHandlers,
   http.post('*/workbench/v1/dev/sweeps', async ({ request }) => {
@@ -1141,45 +1183,7 @@ export const handlers = [
       image_id: string
       config?: { preprocess?: Record<string, unknown> }
     }
-    const q = (value: string, unit: string) => ({ value, unit })
-    const located = body.config?.preprocess?.enable_rectify !== false
-    return HttpResponse.json({
-      image: artifact('ocr-in', 492, 832),
-      quad: located ? QUAD : [],
-      columns: located ? ['per_serving', 'per_100g'] : [],
-      cells: located
-        ? [
-            { field: 'servings', basis: '', value: '6', unit: '份' },
-            { field: 'protein', basis: 'per_serving', value: '2.1', unit: 'g' },
-            { field: 'protein', basis: 'per_100g', value: '7', unit: 'g' },
-          ]
-        : [{ field: 'servings', basis: '', value: '6', unit: '份' }],
-      fields: [
-        { field: 'servings', values: [q('6', '份')] },
-        { field: 'protein', values: [q('2.1', 'g'), q('7', 'g')] },
-      ],
-      lines: ['本包裝含 6 份', '蛋白質 2.1 公克 7.0 公克'],
-      boxes: [{ text: '蛋白質', x: 10, y: 20, w: 60, h: 18, score: 0.95 }],
-      checks: [{ rule: 'atwater', passed: false, detail: '標示 152、推算 120' }],
-      ocr_engine: 'fake-ocr 1.0',
-      warnings: located ? [] : ['LABEL_BASIS_UNKNOWN'],
-      steps: [],
-      truth: {
-        columns: ['per_serving', 'per_100g'],
-        correct: 1,
-        total: 2,
-        cells: [
-          {
-            field: 'protein',
-            column: 'per_serving',
-            expected: q('2.1', 'g'),
-            got: q('2.1', 'g'),
-            correct: true,
-          },
-          { field: 'sodium', column: 'per_100g', expected: q('417', 'mg'), correct: false },
-        ],
-      },
-    })
+    return HttpResponse.json(labelReadResponse(body.config?.preprocess?.enable_rectify !== false))
   }),
   http.post('*/workbench/v1/dev/food', async ({ request }) => {
     const body = (await json(request)) as { config?: Record<string, unknown> }
