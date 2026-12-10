@@ -72,6 +72,15 @@ def test_override_rejects_non_finite_and_out_of_range(cls, override, field):
     assert info.value.field == field
 
 
+def test_degradation_moves_pixels_covers_every_geometry_field():
+    from dietai.devtools.degradations import Degradation
+
+    assert not Degradation().moves_pixels()
+    assert not Degradation(blur_sigma=2, gain=1.5, seed=3).moves_pixels()
+    for d in (Degradation(rotate_deg=5), Degradation(curvature=0.3), Degradation(scale=0.5)):
+        assert d.moves_pixels()
+
+
 def _float_fields():
     from dataclasses import fields
     from typing import get_type_hints

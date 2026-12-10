@@ -150,9 +150,9 @@ class WorkbenchServicer(workbench_pb2_grpc.WorkbenchServiceServicer):
         item = self._store.derived(source.image_id, key)
         if item is None:
             # 只改亮度、模糊、雜訊時像素位置不變，合成影像的真值仍成立；
-            # 旋轉或縮放時只拿掉與位置有關的鍵（POSITIONAL_TRUTH_KEYS），條碼、發票內容照樣保留
+            # 旋轉、曲面、縮小時只拿掉與位置有關的鍵（POSITIONAL_TRUTH_KEYS），條碼、發票內容保留
             truth = source.truth
-            if truth is not None and (d.rotate_deg != 0 or d.scale != 1):
+            if truth is not None and d.moves_pixels():
                 truth = {k: v for k, v in truth.items() if k not in POSITIONAL_TRUTH_KEYS} or None
             item = self._store.put_derived(
                 source.image_id,
