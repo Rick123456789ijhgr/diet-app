@@ -73,7 +73,10 @@ class PreprocessServicer(ImageServicer, preprocess_pb2_grpc.PreprocessServiceSer
     def PreprocessLabel(
         self, request: preprocess_pb2.PreprocessLabelRequest
     ) -> preprocess_pb2.PreprocessLabelResponse:
-        """營養標示前處理；輸出影像以無損 PNG 傳回（之後要做 OCR，不能有 JPEG 失真）。"""
+        """營養標示前處理；輸出影像以無損 PNG 傳回（之後要做 OCR，不能有 JPEG 失真）。
+
+        輸出影像只供工作台檢視：直接附上檔案的請求（Go 冷啟動）只回寬高、不附影像。
+        """
         cfg = config_from_override(LabelConfig, request.config.json)
         result = preprocess_label(self._image(request.image), cfg)
         out = preprocess_pb2.PreprocessLabelResponse(
@@ -84,6 +87,7 @@ class PreprocessServicer(ImageServicer, preprocess_pb2_grpc.PreprocessServiceSer
                 result.image,
                 "營養標示輸出",
                 lambda: (encode_png(result.image), "image/png"),
+                attach=False,
             ),
             # proto3 的純量欄位沒有 None：未啟用定位或找不到時以空字串、
             # 未啟用光斑偵測時以 -1 表示（正常的比例介於 0 與 1）

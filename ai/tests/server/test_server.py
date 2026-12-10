@@ -315,15 +315,20 @@ def test_preprocess_food_vlm_bytes_are_exact(wb, pre):
     assert len(json.loads(ref.truth_json)["plate_boxes"]) == 2
 
 
-def test_prod_mode_attaches_outputs(prod_server):
-    pre = preprocess_pb2_grpc.PreprocessServiceStub(prod_server.channel)
+@pytest.mark.parametrize("mode", ["prod", "dev"])
+def test_label_output_image_is_not_attached_for_encoded_input(mode, prod_server, dev_server):
+    """營養標示前處理的輸出影像只供工作台檢視：直接附上檔案的請求（Go 冷啟動，正式或開發模式）
+    只回寬高、不附影像，避免高解析度照片的 PNG 超過 gRPC 訊息上限。"""
+    server = prod_server if mode == "prod" else dev_server
+    pre = preprocess_pb2_grpc.PreprocessServiceStub(server.channel)
     img, _ = label_perspective_scene(seed=1)
     req = preprocess_pb2.PreprocessLabelRequest(
         image=preprocess_pb2.ImageInput(encoded=encode_png(img))
     )
-    out = pre.PreprocessLabel(req).image
-    assert out.WhichOneof("data") == "encoded"
-    assert out.encoded[:4] == bytes([0x89]) + b"PNG"
+    resp = pre.PreprocessLabel(req)
+    assert resp.image.WhichOneof("data") is None
+    assert resp.image.width > 0 and resp.image.height > 0
+    assert len(resp.quad) == 4
 
 
 def test_stage2_views(wb):
