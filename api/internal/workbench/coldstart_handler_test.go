@@ -68,6 +68,14 @@ func do(t *testing.T, c *http.Client, base string, req call) *http.Response {
 	return resp
 }
 
+// version 取得上傳目前的版本（updated_at），確認與退回時放在 If-Match。
+func version(t *testing.T, c *http.Client, base, id string) string {
+	t.Helper()
+	resp := do(t, c, base, call{method: http.MethodGet, path: "/coldstart/submissions/" + id})
+	expect(t, resp, http.StatusOK)
+	return decode[api.Submission](t, resp).UpdatedAt
+}
+
 func expect(t *testing.T, resp *http.Response, status int) {
 	t.Helper()
 	if resp.StatusCode != status {
@@ -159,8 +167,19 @@ func TestColdstartFlow(t *testing.T) {
 	resp = do(t, c, base, call{method: http.MethodPut, path: "/coldstart/submissions/" + id + "/draft", body: `{"content_unit":"kg"}`})
 	expect(t, resp, http.StatusBadRequest)
 
+	// 確認與退回必帶 If-Match：沒帶或為空時回 428（GO-3）
+	for _, op := range []struct{ path, body string }{{"/confirm", `{"mode":"create"}`}, {"/reject", `{"reason":"x"}`}} {
+		for _, v := range []string{"", " "} {
+			resp = do(t, c, base, call{method: http.MethodPost, path: "/coldstart/submissions/" + id + op.path, body: op.body, ifMatch: v})
+			expect(t, resp, http.StatusPreconditionRequired)
+			if e := decode[api.Error](t, resp); e.Code != "PRECONDITION_REQUIRED" || e.Field == nil || *e.Field != "If-Match" {
+				t.Errorf("%s 缺 If-Match（%q）= %+v", op.path, v, e)
+			}
+		}
+	}
+
 	// 缺照片：422 DRAFT_INCOMPLETE
-	resp = do(t, c, base, call{method: http.MethodPost, path: "/coldstart/submissions/" + id + "/confirm", body: `{"mode":"create"}`})
+	resp = do(t, c, base, call{method: http.MethodPost, path: "/coldstart/submissions/" + id + "/confirm", body: `{"mode":"create"}`, ifMatch: saved.UpdatedAt})
 	expect(t, resp, http.StatusUnprocessableEntity)
 	problem := decode[api.ConfirmProblem](t, resp)
 	if problem.Code != "DRAFT_INCOMPLETE" || problem.Missing == nil || !strings.Contains(strings.Join(*problem.Missing, ","), "images.label") {
@@ -169,7 +188,7 @@ func TestColdstartFlow(t *testing.T) {
 
 	expect(t, uploadPNG(t, c, base, id, "front"), http.StatusOK)
 	expect(t, uploadPNG(t, c, base, id, "label"), http.StatusOK)
-	resp = do(t, c, base, call{method: http.MethodPost, path: "/coldstart/submissions/" + id + "/confirm", body: `{"mode":"create"}`})
+	resp = do(t, c, base, call{method: http.MethodPost, path: "/coldstart/submissions/" + id + "/confirm", body: `{"mode":"create"}`, ifMatch: version(t, c, base, id)})
 	expect(t, resp, http.StatusOK)
 	confirmed := decode[api.ConfirmResponse](t, resp)
 	if confirmed.Submission.Status != "confirmed" || confirmed.Product.Gtin != "04710088410108" ||
@@ -182,7 +201,7 @@ func TestColdstartFlow(t *testing.T) {
 	resp = do(t, c, base, call{method: http.MethodPost, path: "/coldstart/submissions"})
 	second := decode[api.Submission](t, resp)
 	_ = do(t, c, base, call{method: http.MethodPut, path: "/coldstart/submissions/" + second.Id + "/draft", body: `{"barcode":"04710088410108"}`})
-	resp = do(t, c, base, call{method: http.MethodPost, path: "/coldstart/submissions/" + second.Id + "/confirm", body: `{"mode":"create"}`})
+	resp = do(t, c, base, call{method: http.MethodPost, path: "/coldstart/submissions/" + second.Id + "/confirm", body: `{"mode":"create"}`, ifMatch: version(t, c, base, second.Id)})
 	expect(t, resp, http.StatusConflict)
 	conflict := decode[api.ConflictError](t, resp)
 	if conflict.Code != "BARCODE_EXISTS" || conflict.Product == nil || conflict.Product.Id != confirmed.Product.Id {
@@ -194,7 +213,7 @@ func TestColdstartFlow(t *testing.T) {
 	expect(t, resp, http.StatusOK)
 	expect(t, do(t, c, base, call{method: http.MethodGet, path: "/coldstart/products/123"}), http.StatusBadRequest)
 	expect(t, do(t, c, base, call{method: http.MethodGet, path: "/coldstart/products/0036000291452"}), http.StatusNotFound)
-	resp = do(t, c, base, call{method: http.MethodPost, path: "/coldstart/submissions/" + second.Id + "/reject", body: `{"reason":"重複"}`})
+	resp = do(t, c, base, call{method: http.MethodPost, path: "/coldstart/submissions/" + second.Id + "/reject", body: `{"reason":"重複"}`, ifMatch: version(t, c, base, second.Id)})
 	expect(t, resp, http.StatusOK)
 	resp = do(t, c, base, call{method: http.MethodGet, path: "/coldstart/submissions?status=confirmed"})
 	expect(t, resp, http.StatusOK)

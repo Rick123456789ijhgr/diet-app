@@ -50,6 +50,7 @@ export const ERROR_TEXT: Record<string, string> = {
   UNAUTHORIZED: '尚未登入或登入已過期，請重新登入',
   DB_UNAVAILABLE: '資料庫或物件儲存未設定或無法連線',
   PRECONDITION_FAILED: '這筆上傳已被其他人修改，請重新載入',
+  PRECONDITION_REQUIRED: '缺少版本資訊，請重新載入後再送出',
   SUBMISSION_CLOSED: '這筆上傳已確認或已退回，不能再修改',
   BARCODE_EXISTS: '此條碼的產品已存在',
   DRAFT_INCOMPLETE: '欄位尚未填完',

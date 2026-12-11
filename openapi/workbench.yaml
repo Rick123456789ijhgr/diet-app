@@ -301,7 +301,7 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/SubmissionId"
-        - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/IfMatchRequired"
       requestBody:
         required: true
         content:
@@ -325,6 +325,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "412":
           $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
         "422":
           description: 草稿不完整（DRAFT_INCOMPLETE）或數值不一致（NUTRITION_INCONSISTENT）
           content:
@@ -343,7 +345,7 @@ paths:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/SubmissionId"
-        - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/IfMatchRequired"
       requestBody:
         required: true
         content:
@@ -372,6 +374,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "412":
           $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
         "503":
           $ref: "#/components/responses/DbUnavailable"
 
@@ -1087,6 +1091,15 @@ components:
       description: 上次取得的 updated_at；與目前版本不同時回 412，避免覆蓋別人的修改
       schema:
         type: string
+    IfMatchRequired:
+      name: If-Match
+      in: header
+      required: true
+      description: |
+        上次取得的 updated_at；與目前版本不同時回 412。確認與退回會寫入產品資料庫或結束這筆上傳，
+        不能在不知道草稿目前內容的情況下執行，所以必帶：沒帶或為空時回 428 PRECONDITION_REQUIRED。
+      schema:
+        type: string
     ImageId:
       name: image_id
       in: path
@@ -1142,6 +1155,12 @@ components:
             $ref: "#/components/schemas/ConflictError"
     PreconditionFailed:
       description: 已被其他人修改（PRECONDITION_FAILED），請重新載入
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    PreconditionRequired:
+      description: 缺少 If-Match 標頭（PRECONDITION_REQUIRED），請先取得目前版本
       content:
         application/json:
           schema:

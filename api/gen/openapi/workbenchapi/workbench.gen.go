@@ -957,6 +957,9 @@ type E1Root = string
 // IfMatch defines model for IfMatch.
 type IfMatch = string
 
+// IfMatchRequired defines model for IfMatchRequired.
+type IfMatchRequired = string
+
 // ImageId defines model for ImageId.
 type ImageId = string
 
@@ -977,6 +980,9 @@ type NotFound = Error
 
 // PreconditionFailed defines model for PreconditionFailed.
 type PreconditionFailed = Error
+
+// PreconditionRequired defines model for PreconditionRequired.
+type PreconditionRequired = Error
 
 // SplitLocked defines model for SplitLocked.
 type SplitLocked = Error
@@ -999,8 +1005,9 @@ type ListSubmissionsParams struct {
 
 // ConfirmSubmissionParams defines parameters for ConfirmSubmission.
 type ConfirmSubmissionParams struct {
-	// IfMatch 上次取得的 updated_at；與目前版本不同時回 412，避免覆蓋別人的修改
-	IfMatch *IfMatch `json:"If-Match,omitempty"`
+	// IfMatch 上次取得的 updated_at；與目前版本不同時回 412。確認與退回會寫入產品資料庫或結束這筆上傳，
+	// 不能在不知道草稿目前內容的情況下執行，所以必帶：沒帶或為空時回 428 PRECONDITION_REQUIRED。
+	IfMatch IfMatchRequired `json:"If-Match"`
 }
 
 // SaveDraftParams defines parameters for SaveDraft.
@@ -1022,8 +1029,9 @@ type RejectSubmissionJSONBody struct {
 
 // RejectSubmissionParams defines parameters for RejectSubmission.
 type RejectSubmissionParams struct {
-	// IfMatch 上次取得的 updated_at；與目前版本不同時回 412，避免覆蓋別人的修改
-	IfMatch *IfMatch `json:"If-Match,omitempty"`
+	// IfMatch 上次取得的 updated_at；與目前版本不同時回 412。確認與退回會寫入產品資料庫或結束這筆上傳，
+	// 不能在不知道草稿目前內容的情況下執行，所以必帶：沒帶或為空時回 428 PRECONDITION_REQUIRED。
+	IfMatch IfMatchRequired `json:"If-Match"`
 }
 
 // GetBestFlowRunParams defines parameters for GetBestFlowRun.
@@ -1512,23 +1520,27 @@ func (siw *ServerInterfaceWrapper) ConfirmSubmission(w http.ResponseWriter, r *h
 
 	headers := r.Header
 
-	// ------------- Optional header parameter "If-Match" -------------
+	// ------------- Required header parameter "If-Match" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
-		var IfMatch IfMatch
+		var IfMatch IfMatchRequired
 		n := len(valueList)
 		if n != 1 {
 			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
 			return
 		}
 
-		params.IfMatch = &IfMatch
+		params.IfMatch = IfMatch
 
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1682,23 +1694,27 @@ func (siw *ServerInterfaceWrapper) RejectSubmission(w http.ResponseWriter, r *ht
 
 	headers := r.Header
 
-	// ------------- Optional header parameter "If-Match" -------------
+	// ------------- Required header parameter "If-Match" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
-		var IfMatch IfMatch
+		var IfMatch IfMatchRequired
 		n := len(valueList)
 		if n != 1 {
 			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
 			return
 		}
 
-		params.IfMatch = &IfMatch
+		params.IfMatch = IfMatch
 
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2457,6 +2473,8 @@ type NotFoundJSONResponse Error
 
 type PreconditionFailedJSONResponse Error
 
+type PreconditionRequiredJSONResponse Error
+
 type SplitLockedJSONResponse Error
 
 type TooLargeJSONResponse Error
@@ -2982,6 +3000,22 @@ func (response ConfirmSubmission422JSONResponse) VisitConfirmSubmissionResponse(
 	return err
 }
 
+type ConfirmSubmission428JSONResponse struct {
+	PreconditionRequiredJSONResponse
+}
+
+func (response ConfirmSubmission428JSONResponse) VisitConfirmSubmissionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ConfirmSubmission503JSONResponse struct{ DbUnavailableJSONResponse }
 
 func (response ConfirmSubmission503JSONResponse) VisitConfirmSubmissionResponse(w http.ResponseWriter) error {
@@ -3393,6 +3427,22 @@ func (response RejectSubmission412JSONResponse) VisitRejectSubmissionResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSubmission428JSONResponse struct {
+	PreconditionRequiredJSONResponse
+}
+
+func (response RejectSubmission428JSONResponse) VisitRejectSubmissionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(428)
 	_, err := buf.WriteTo(w)
 	return err
 }

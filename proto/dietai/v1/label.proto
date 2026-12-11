@@ -61,7 +61,7 @@ message ParseLabelResponse {
   repeated LabelFieldValues fields = 3;
   repeated string lines = 4; // OCR 文字框排成的文字行，由上到下
   repeated OcrTextBox boxes = 5;
-  ImageOutput image = 6; // 前處理後、交給 OCR 的影像
+  ImageOutput image = 6; // 前處理後、交給 OCR 的影像；直接附上檔案的請求只有寬高（見 ImageOutput）
   repeated Point quad = 7; // 原圖上的表格四角（左上起順時針）；找不到或未定位時為空
   repeated LabelRuleResult checks = 8;
   string ocr_engine = 9; // 引擎、版本、模型與語言包

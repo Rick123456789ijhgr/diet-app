@@ -56,7 +56,9 @@ message Ellipse {
   double angle = 5;
 }
 
-// 影像型結果：開發模式回傳 artifact_id（由 WorkbenchService.GetArtifact 取得），否則直接附上
+// 影像型結果：開發模式回傳 artifact_id（由 WorkbenchService.GetArtifact 取得），否則直接附上。
+// 只供工作台檢視的中間影像（PreprocessLabelResponse.image、ParseLabelResponse.image）在直接附上
+// 檔案的請求中不附影像，data 留空，只有寬高。
 message ImageOutput {
   oneof data {
     bytes encoded = 1;
@@ -134,7 +136,7 @@ message PreprocessLabelRequest {
 }
 
 message PreprocessLabelResponse {
-  ImageOutput image = 1; // 校正、修補、增強後的標示
+  ImageOutput image = 1; // 校正、修補、增強後的標示；直接附上檔案的請求只有寬高（見 ImageOutput）
   repeated Point quad = 2; // 原圖上的表格四角（左上起順時針）；找不到則為空
   string quad_method = 3; // contour／hough
   double glare_ratio = 4; // 光斑步驟未啟用時為 -1

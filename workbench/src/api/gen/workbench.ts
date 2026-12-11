@@ -1229,6 +1229,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description 缺少 If-Match 標頭（PRECONDITION_REQUIRED），請先取得目前版本 */
+        PreconditionRequired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description 沒有設定資料庫或物件儲存，或無法連線（DB_UNAVAILABLE） */
         DbUnavailable: {
             headers: {
@@ -1299,6 +1308,11 @@ export interface components {
         ImageKind: components["schemas"]["ImageKind"];
         /** @description 上次取得的 updated_at；與目前版本不同時回 412，避免覆蓋別人的修改 */
         IfMatch: string;
+        /**
+         * @description 上次取得的 updated_at；與目前版本不同時回 412。確認與退回會寫入產品資料庫或結束這筆上傳，
+         *     不能在不知道草稿目前內容的情況下執行，所以必帶：沒帶或為空時回 428 PRECONDITION_REQUIRED。
+         */
+        IfMatchRequired: string;
         /** @description 暫存影像的 ID */
         ImageId: string;
         /** @description 執行資料夾名稱（位於 root 之下） */
@@ -1580,9 +1594,12 @@ export interface operations {
     confirmSubmission: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description 上次取得的 updated_at；與目前版本不同時回 412，避免覆蓋別人的修改 */
-                "If-Match"?: components["parameters"]["IfMatch"];
+            header: {
+                /**
+                 * @description 上次取得的 updated_at；與目前版本不同時回 412。確認與退回會寫入產品資料庫或結束這筆上傳，
+                 *     不能在不知道草稿目前內容的情況下執行，所以必帶：沒帶或為空時回 428 PRECONDITION_REQUIRED。
+                 */
+                "If-Match": components["parameters"]["IfMatchRequired"];
             };
             path: {
                 /** @description 上傳的 ID */
@@ -1619,15 +1636,19 @@ export interface operations {
                     "application/json": components["schemas"]["ConfirmProblem"];
                 };
             };
+            428: components["responses"]["PreconditionRequired"];
             503: components["responses"]["DbUnavailable"];
         };
     };
     rejectSubmission: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description 上次取得的 updated_at；與目前版本不同時回 412，避免覆蓋別人的修改 */
-                "If-Match"?: components["parameters"]["IfMatch"];
+            header: {
+                /**
+                 * @description 上次取得的 updated_at；與目前版本不同時回 412。確認與退回會寫入產品資料庫或結束這筆上傳，
+                 *     不能在不知道草稿目前內容的情況下執行，所以必帶：沒帶或為空時回 428 PRECONDITION_REQUIRED。
+                 */
+                "If-Match": components["parameters"]["IfMatchRequired"];
             };
             path: {
                 /** @description 上傳的 ID */
@@ -1657,6 +1678,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             412: components["responses"]["PreconditionFailed"];
+            428: components["responses"]["PreconditionRequired"];
             503: components["responses"]["DbUnavailable"];
         };
     };

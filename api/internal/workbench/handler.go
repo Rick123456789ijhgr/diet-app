@@ -112,8 +112,12 @@ func NewHTTPHandler(svc *Service, opts Options) http.Handler {
 	})
 	routes := api.HandlerWithOptions(strict, api.StdHTTPServerOptions{
 		BaseRouter: mux,
-		// 路徑或查詢參數綁定失敗（例如型別不符）時呼叫
+		// 路徑、查詢參數或標頭綁定失敗（例如型別不符）時呼叫；必帶的 If-Match 缺少或為空時回 428
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
+			if missingIfMatch(r, err) {
+				writeError(w, errIfMatchRequired)
+				return
+			}
 			writeError(w, &Error{http.StatusBadRequest, "INVALID_REQUEST", err.Error(), ""})
 		},
 	})
@@ -170,6 +174,16 @@ func limitBody(w http.ResponseWriter, r *http.Request, maxJSON int64) {
 }
 
 // requestError 把讀取請求本文的錯誤轉成 *Error：超過本文上限為 413 REQUEST_TOO_LARGE，其餘為 400 INVALID_REQUEST。
+// missingIfMatch 回報參數錯誤是否為「必帶的 If-Match 沒帶或為空」。
+func missingIfMatch(r *http.Request, err error) bool {
+	var missing *api.RequiredHeaderError
+	if errors.As(err, &missing) {
+		return missing.ParamName == "If-Match"
+	}
+	var bad *api.InvalidParamFormatError
+	return errors.As(err, &bad) && bad.ParamName == "If-Match" && strings.TrimSpace(r.Header.Get("If-Match")) == ""
+}
+
 func requestError(err error, field string) *Error {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
