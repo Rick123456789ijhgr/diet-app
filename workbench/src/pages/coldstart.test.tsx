@@ -289,6 +289,51 @@ describe('營養標示預填', () => {
   })
 })
 
+describe('預填來源（待核對）', () => {
+  beforeEach(() => resetColdstart({ loggedIn: true }))
+
+  it('預填欄位標示待核對，修改後取消；重傳較清楚的照片時換掉還沒改過的值', async () => {
+    const user = userEvent.setup()
+    const sub = addSubmission({ draft: { name: '餅乾' } })
+    renderAt(`/coldstart/submissions/${sub.id}`)
+    await screen.findByRole('textbox', { name: '品名' }, WAIT)
+
+    await user.upload(screen.getByLabelText('上傳營養標示照片'), pngFile('label.png'))
+    expect(await screen.findByText(/有 4 個欄位由照片預填/, {}, WAIT)).toBeInTheDocument()
+    const protein = () => screen.getByRole('textbox', { name: '每份・蛋白質' })
+    const fat = () => screen.getByRole('textbox', { name: '每份・脂肪' })
+    expect(protein()).toHaveAccessibleDescription(/待核對/)
+    expect(fat()).toHaveAccessibleDescription(/待核對/)
+    // 人輸入的品名不標示
+    expect(screen.getByRole('textbox', { name: '品名' })).not.toHaveAccessibleDescription(/待核對/)
+
+    // 改脂肪：立刻取消標示，儲存後後端也不再列為預填
+    await user.clear(fat())
+    await user.type(fat(), '9.5')
+    expect(fat()).not.toHaveAccessibleDescription(/待核對/)
+    expect(screen.getByText(/有 3 個欄位由照片預填/)).toBeInTheDocument()
+    await waitFor(
+      () =>
+        expect(coldstart.prefilled.get(sub.id)).not.toHaveProperty('nutrition.per_serving.fat_g'),
+      WAIT,
+    )
+    await waitFor(() => expect(saveStatus()).toHaveTextContent('已儲存'), WAIT)
+
+    // 重傳：新照片讀到蛋白質 2.4、沒讀到份量與脂肪
+    coldstart.label = { protein_g: 2.4, content_unit: 'g' }
+    await user.upload(screen.getByLabelText('上傳營養標示照片'), pngFile('label2.png'))
+    await waitFor(() => expect(protein()).toHaveValue('2.4'), WAIT)
+    expect(fat()).toHaveValue('9.5')
+    expect(screen.getByRole('textbox', { name: '每份份量' })).toHaveValue('')
+    expect(screen.getByText(/有 2 個欄位由照片預填/)).toBeInTheDocument()
+    expect(coldstart.submissions.get(sub.id)!.draft).toEqual({
+      name: '餅乾',
+      content_unit: 'g',
+      nutrition: { per_serving: { protein_g: 2.4, fat_g: 9.5 } },
+    })
+  })
+})
+
 describe('確認', () => {
   beforeEach(() => resetColdstart({ loggedIn: true }))
 

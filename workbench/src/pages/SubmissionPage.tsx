@@ -35,6 +35,7 @@ import {
   formToDraft,
   IMAGE_KINDS,
   inMissing,
+  pendingFields,
   sameDraft,
   type FormValues,
 } from '@/lib/coldstart'
@@ -131,6 +132,11 @@ function Editor({ initial, onReload }: { initial: Submission; onReload: () => Pr
   const editable = sub.status === 'draft' && !stale
   const { draft, invalid } = useMemo(() => formToDraft(form), [form])
   const dirty = !sameDraft(draft, saved)
+  // 待核對：由照片預填、本機還沒改過的欄位
+  const pending = useMemo(
+    () => (sub.status === 'draft' ? pendingFields(sub.prefilled, form, sub.draft) : []),
+    [sub, form],
+  )
 
   function enqueue<T>(fn: () => Promise<T>): Promise<T> {
     const p = queue.current.then(fn)
@@ -432,6 +438,7 @@ function Editor({ initial, onReload }: { initial: Submission; onReload: () => Pr
             readOnly={!editable}
             invalid={invalid}
             missing={missing}
+            pending={pending}
             decodedBarcodes={decoded}
           />
         </Section>

@@ -6,8 +6,10 @@ import {
   fieldLabel,
   fillPrefilled,
   formToDraft,
+  formValueAt,
   inMissing,
   parseNumber,
+  pendingFields,
   per100Label,
   sameDraft,
 } from './coldstart'
@@ -152,5 +154,49 @@ describe('上傳後帶入後端預填的值', () => {
   it('後端沒有預填（例如正面照片）時表單不變', () => {
     const form = { ...draftToForm(before), brand: '自己輸入' }
     expect(fillPrefilled(form, before, before)).toEqual(form)
+  })
+})
+
+describe('重傳照片與待核對', () => {
+  const first = {
+    serving_size: 30,
+    content_unit: 'g' as const,
+    nutrition: { per_serving: { protein_g: 2.1, fat_g: 9.5 } },
+  }
+  // 重傳較清楚的照片：蛋白質換成新讀值，份量沒讀到被清空；脂肪是人改過的，後端不動
+  const second = {
+    content_unit: 'g' as const,
+    nutrition: { per_serving: { protein_g: 2.4, fat_g: 9.5 } },
+  }
+
+  it('後端換掉或清空的預填值，本機仍是舊值時跟著更新', () => {
+    const out = fillPrefilled(draftToForm(first), first, second)
+    expect(out.per_serving.protein_g).toBe('2.4')
+    expect(out.serving_size).toBe('')
+    expect(formToDraft(out).draft).toEqual(second)
+  })
+
+  it('本機已改、尚未儲存的值不被重傳覆蓋', () => {
+    const form = draftToForm(first)
+    form.per_serving = { ...form.per_serving, protein_g: '2.2' }
+    expect(fillPrefilled(form, first, second).per_serving.protein_g).toBe('2.2')
+  })
+
+  it('formValueAt 依路徑取值；不是單一欄位時為 undefined', () => {
+    const form = draftToForm(first)
+    expect(formValueAt(form, 'serving_size')).toBe('30')
+    expect(formValueAt(form, 'nutrition.per_serving.protein_g')).toBe('2.1')
+    expect(formValueAt(form, 'nutrition.per_serving')).toBeUndefined()
+    expect(formValueAt(form, 'nutrition.per_serving.unknown')).toBeUndefined()
+    expect(formValueAt(form, 'images.label')).toBeUndefined()
+  })
+
+  it('待核對：預填欄位中本機仍等於伺服器值的才標示', () => {
+    const prefilled = ['content_unit', 'nutrition.per_serving.protein_g', 'serving_size']
+    const form = draftToForm(first)
+    expect(pendingFields(prefilled, form, first)).toEqual(prefilled)
+    form.per_serving = { ...form.per_serving, protein_g: '2.2' }
+    form.serving_size = ''
+    expect(pendingFields(prefilled, form, first)).toEqual(['content_unit'])
   })
 })

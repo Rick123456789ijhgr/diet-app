@@ -1,5 +1,6 @@
 // 測試用的冷啟動與登入假後端（記憶體中的狀態）。由 server.ts 併入 handlers；各測試前呼叫 resetColdstart()。
-// 只模擬前端需要的行為：登入、草稿、照片（條碼照片預填條碼、營養標示照片預填讀到的值）、If-Match、確認時的 409／422。
+// 只模擬前端需要的行為：登入、草稿、照片（條碼照片預填條碼、營養標示照片預填讀到的值，並比照 Go 記錄
+// 預填來源 prefilled、重傳時換掉未核對的舊值）、If-Match、確認時的 409／422。
 import { http, HttpResponse } from 'msw'
 
 import type {
@@ -27,28 +28,67 @@ export const LABEL_PREFILL = {
   fat_g: 9,
 } as const
 
-function prefillFromLabel(d: Draft): Draft {
+type LabelRead = Partial<{
+  serving_size: number
+  content_unit: 'g' | 'ml'
+  protein_g: number
+  fat_g: number
+}>
+
+function prefillFromLabel(d: Draft, read: LabelRead): Draft {
   const per = d.nutrition?.per_serving ?? {}
   return {
     ...d,
-    serving_size: d.serving_size ?? LABEL_PREFILL.serving_size,
-    content_unit: d.content_unit ?? LABEL_PREFILL.content_unit,
+    serving_size: d.serving_size ?? read.serving_size,
+    content_unit: d.content_unit ?? read.content_unit,
     nutrition: {
       ...d.nutrition,
       per_serving: {
         ...per,
-        protein_g: per.protein_g ?? LABEL_PREFILL.protein_g,
-        fat_g: per.fat_g ?? LABEL_PREFILL.fat_g,
+        protein_g: per.protein_g ?? read.protein_g,
+        fat_g: per.fat_g ?? read.fat_g,
       },
     },
   }
 }
+
+/** 草稿攤平成「欄位路徑 → 值」（比照 Go 的 draftValues；數值以 String() 表示，與 Go 的最短十進位相同） */
+function draftValues(d: Draft): Record<string, string> {
+  const out: Record<string, string> = {}
+  const walk = (prefix: string, v: unknown) => {
+    if (v === undefined || v === null || v === '') return
+    if (typeof v === 'object') {
+      for (const [k, c] of Object.entries(v)) walk(prefix ? `${prefix}.${k}` : k, c)
+      return
+    }
+    out[prefix] = String(v)
+  }
+  walk('', d)
+  return out
+}
+
+/** 清掉草稿中的一個欄位（回傳新物件） */
+function clearPath(d: Draft, path: string): Draft {
+  const copy = structuredClone(d) as Record<string, unknown>
+  const parts = path.split('.')
+  const last = parts.pop()
+  let node: Record<string, unknown> | undefined = copy
+  for (const p of parts) node = node?.[p] as Record<string, unknown> | undefined
+  if (node && last !== undefined) delete node[last]
+  return copy as Draft
+}
+
+const prefillSource = (path: string): ImageKind => (path === 'barcode' ? 'barcode' : 'label')
 
 interface State {
   loggedIn: boolean
   /** true 時所有冷啟動路由與 me 回 503 DB_UNAVAILABLE */
   dbDown: boolean
   submissions: Map<string, Submission>
+  /** 各上傳的預填紀錄：欄位路徑 → 預填值（Submission.prefilled 是它的鍵） */
+  prefilled: Map<string, Record<string, string>>
+  /** 上傳營養標示照片時「讀到」的值；測試可改成另一組，模擬重傳較清楚的照片 */
+  label: LabelRead
   products: Map<string, Product>
   seq: number
   clock: number
@@ -58,6 +98,8 @@ export const coldstart: State = {
   loggedIn: false,
   dbDown: false,
   submissions: new Map(),
+  prefilled: new Map(),
+  label: { ...LABEL_PREFILL },
   products: new Map(),
   seq: 0,
   clock: 0,
@@ -81,6 +123,8 @@ export function resetColdstart({ loggedIn = false } = {}) {
   coldstart.loggedIn = loggedIn
   coldstart.dbDown = false
   coldstart.submissions.clear()
+  coldstart.prefilled.clear()
+  coldstart.label = { ...LABEL_PREFILL }
   coldstart.products.clear()
   // 編號與時間不歸零：上一個測試卸載時送出的請求（例如離開頁面時的儲存）會找不到上傳而被忽略，
   // 不會寫進這個測試的狀態
@@ -94,7 +138,6 @@ export function addSubmission(patch: Partial<Submission> = {}): Submission {
     id: `s${coldstart.seq}`,
     status: 'draft',
     draft: {},
-    // 預填來源由後續的前端 PR 模擬；這裡先滿足規格的必填欄位
     prefilled: [],
     images: [],
     created_by: TEST_USER,
@@ -169,7 +212,8 @@ function log(request: Request, body?: unknown, id?: unknown) {
 }
 
 function update(sub: Submission, patch: Partial<Submission>): Submission {
-  const next = { ...sub, ...patch, updated_at: now() }
+  const marks = coldstart.prefilled.get(sub.id) ?? {}
+  const next = { ...sub, ...patch, prefilled: Object.keys(marks).sort(), updated_at: now() }
   coldstart.submissions.set(sub.id, next)
   return next
 }
@@ -316,12 +360,26 @@ export const coldstartHandlers = [
           : {}),
       },
     }
+    // 比照 Go：先清掉同種照片預填、還沒改過的值，再預填，並記下新填的欄位
+    const marks = { ...coldstart.prefilled.get(sub.id) }
+    let base = sub.draft
+    if (kind !== 'front') {
+      const vals = draftValues(base)
+      for (const [p, v] of Object.entries(marks)) {
+        if (prefillSource(p) !== kind) continue
+        if (vals[p] === v) base = clearPath(base, p)
+        delete marks[p]
+      }
+    }
     const draft =
-      kind === 'barcode' && !sub.draft.barcode
-        ? { ...sub.draft, barcode: DECODED_BARCODE }
+      kind === 'barcode' && !base.barcode
+        ? { ...base, barcode: DECODED_BARCODE }
         : kind === 'label'
-          ? prefillFromLabel(sub.draft)
-          : sub.draft
+          ? prefillFromLabel(base, coldstart.label)
+          : base
+    const was = draftValues(base)
+    for (const [p, v] of Object.entries(draftValues(draft))) if (!(p in was)) marks[p] = v
+    coldstart.prefilled.set(sub.id, marks)
     const images = [...sub.images.filter((i) => i.kind !== kind), image]
     return HttpResponse.json(update(sub, { draft, images }))
   }),
@@ -332,6 +390,12 @@ export const coldstartHandlers = [
     log(request, body, params.id)
     const sub = writable(request, params.id)
     if (sub instanceof Response) return sub
+    // 人改過（值不同）的欄位不再算預填
+    const vals = draftValues(body)
+    const marks = Object.fromEntries(
+      Object.entries(coldstart.prefilled.get(sub.id) ?? {}).filter(([p, v]) => vals[p] === v),
+    )
+    coldstart.prefilled.set(sub.id, marks)
     return HttpResponse.json(update(sub, { draft: body }))
   }),
   http.post('*/workbench/v1/coldstart/submissions/:id/confirm', async ({ request, params }) => {

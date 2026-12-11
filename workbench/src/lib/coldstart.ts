@@ -118,9 +118,10 @@ export function formToDraft(form: FormValues): { draft: Draft; invalid: string[]
 const SCALAR_FIELDS = [...TEXT_FIELDS, ...NUMBER_FIELDS, 'content_unit'] as const
 
 /**
- * 上傳照片後，把後端這次預填的值帶進表單（後端只填草稿的空欄位）。
- * 只帶入「這次上傳讓後端草稿改變（before → after）、而且本機表單仍是空白」的欄位：
- * 本機已輸入的不覆蓋；本機剛清空、尚未儲存的欄位，後端沒有改它就不會被填回去。
+ * 上傳照片後，把後端這次預填的值帶進表單。後端只填草稿的空欄位；重傳同種照片時，還沒人改過的
+ * 舊預填值會換成新讀值（新照片沒讀到就清空）。
+ * 只帶入「這次上傳讓後端草稿改變（before → after）、而且本機表單仍是空白或仍是改變前的值」的欄位：
+ * 本機已輸入、尚未儲存的值不覆蓋；本機剛清空、尚未儲存的欄位，後端沒有改它就不會被填回去。
  */
 export function fillPrefilled(form: FormValues, before: Draft, after: Draft): FormValues {
   const prev = draftToForm(before)
@@ -131,13 +132,14 @@ export function fillPrefilled(form: FormValues, before: Draft, after: Draft): Fo
     per_100: { ...form.per_100 },
   }
   for (const k of SCALAR_FIELDS) {
-    if (next[k] !== prev[k] && form[k].trim() === '') {
+    if (next[k] !== prev[k] && (form[k].trim() === '' || form[k] === prev[k])) {
       Object.assign(out, { [k]: next[k] })
     }
   }
   for (const basis of BASES) {
     for (const k of NUTRIENT_KEYS) {
-      if (next[basis][k] !== prev[basis][k] && form[basis][k].trim() === '') {
+      const local = form[basis][k]
+      if (next[basis][k] !== prev[basis][k] && (local.trim() === '' || local === prev[basis][k])) {
         out[basis][k] = next[basis][k]
       }
     }
@@ -163,6 +165,37 @@ function canonical(v: unknown): unknown {
 
 export function sameDraft(a: Draft, b: Draft): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b))
+}
+
+/** 表單中某個欄位路徑（例如 serving_size、nutrition.per_100.sodium_mg）的值；不是單一欄位時為 undefined。 */
+export function formValueAt(form: FormValues, path: string): string | undefined {
+  const parts = path.split('.')
+  if (parts[0] === 'nutrition') {
+    const [, basis, key] = parts
+    if ((basis !== 'per_serving' && basis !== 'per_100') || key === undefined) return undefined
+    if (parts.length !== 3) return undefined
+    return (NUTRIENT_KEYS as readonly string[]).includes(key)
+      ? form[basis][key as NutrientKey]
+      : undefined
+  }
+  const v = (form as unknown as Record<string, unknown>)[path]
+  return typeof v === 'string' ? v : undefined
+}
+
+/**
+ * 待核對的欄位：後端列為照片預填（Submission.prefilled），而且本機表單仍是伺服器上的值。
+ * 本機一修改就不再標示（不必等自動儲存）；儲存後後端也會把它移出 prefilled。
+ */
+export function pendingFields(
+  prefilled: readonly string[],
+  form: FormValues,
+  server: Draft,
+): string[] {
+  const saved = draftToForm(server)
+  return prefilled.filter((p) => {
+    const v = formValueAt(form, p)
+    return v !== undefined && v.trim() !== '' && v === formValueAt(saved, p)
+  })
 }
 
 /** 表單欄位的路徑（與 ConfirmProblem.missing 相同的寫法）是否為空白。 */
