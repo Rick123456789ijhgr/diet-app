@@ -190,3 +190,45 @@ func TestPrefillFromLabelSkipsMismatchedUnit(t *testing.T) {
 		t.Errorf("單位相同時應照常預填：%+v", same)
 	}
 }
+
+func TestClearFieldRemovesEmptyParents(t *testing.T) {
+	v := 2.1
+	d := Draft{Nutrition: &NutritionDraft{PerServing: &Nutrients{ProteinG: &v}}, Prefilled: map[string]string{"x": "1"}}
+	out := clearField(d, "nutrition.per_serving.protein_g")
+	if out.Nutrition != nil {
+		t.Errorf("清空後沒有內容的上層應移除：%+v", out.Nutrition)
+	}
+	if d.Nutrition.PerServing.ProteinG == nil || out.Prefilled["x"] != "1" {
+		t.Error("不應修改原草稿，也不應丟掉預填紀錄")
+	}
+}
+
+func TestDraftValuesUsesShortestDecimal(t *testing.T) {
+	a, b := 2.1, 30.0
+	u := "g"
+	got := draftValues(Draft{ServingSize: &b, ContentUnit: &u, Nutrition: &NutritionDraft{Per100: &Nutrients{FatG: &a}},
+		Prefilled: map[string]string{"serving_size": "30"}})
+	want := map[string]string{"serving_size": "30", "content_unit": "g", "nutrition.per_100.fat_g": "2.1"}
+	if len(got) != len(want) {
+		t.Fatalf("draftValues = %v", got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q，預期 %q", k, got[k], v)
+		}
+	}
+}
+
+func TestKeepPrefillDropsEditedFields(t *testing.T) {
+	a, b := 2.1, 9.0
+	old := Draft{Prefilled: map[string]string{"nutrition.per_serving.protein_g": "2.1", "nutrition.per_serving.fat_g": "8.4"}}
+	d := Draft{Nutrition: &NutritionDraft{PerServing: &Nutrients{ProteinG: &a, FatG: &b}}}
+	got := keepPrefill(old, d)
+	if len(got.Prefilled) != 1 || got.Prefilled["nutrition.per_serving.protein_g"] != "2.1" {
+		t.Errorf("只應保留值未改的蛋白質：%v", got.Prefilled)
+	}
+	// 刪掉預填的值（清空欄位）也算人改過
+	if got := keepPrefill(old, Draft{}); got.Prefilled != nil {
+		t.Errorf("欄位清空後不應再待核對：%v", got.Prefilled)
+	}
+}

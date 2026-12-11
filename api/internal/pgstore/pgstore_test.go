@@ -196,6 +196,10 @@ func TestColdstartStore(t *testing.T) {
 	if sub.Draft.Barcode == nil || *sub.Draft.Barcode != "036000291452" {
 		t.Errorf("條碼應預先填入：%v", sub.Draft.Barcode)
 	}
+	// 預填紀錄隨草稿存進 JSONB，讀回後仍在
+	if got, err := svc.Get(ctx, sub.ID); err != nil || got.Draft.Prefilled["barcode"] != "036000291452" {
+		t.Errorf("預填紀錄應存進資料庫：%v %v", err, got.Draft.Prefilled)
+	}
 	label, _ := sub.Image(coldstart.KindLabel)
 	if label.Preprocess.Warnings[0] != "GLARE_RETAKE" || label.Preprocess.LabelQuad[0].X != 1.5 {
 		t.Errorf("前處理摘要 = %+v", label.Preprocess)

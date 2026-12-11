@@ -87,6 +87,10 @@ type Draft struct {
 	ServingSize        *float64        `json:"serving_size,omitempty"`
 	ServingsPerPackage *float64        `json:"servings_per_package,omitempty"`
 	Nutrition          *NutritionDraft `json:"nutrition,omitempty"`
+	// Prefilled 記錄由照片預填、人尚未改過的欄位：欄位路徑 → 預填時的值（字串形式，見 draftValues）。
+	// 由 Service 維護（見 prefill.go 的 markPrefilled、dropPrefill、keepPrefill），隨草稿存在同一個 JSONB 欄位；
+	// API 只以 PrefilledFields 輸出路徑清單，儲存草稿的請求不帶這個欄位。
+	Prefilled map[string]string `json:"prefilled,omitempty"`
 }
 
 // Point 是影像座標。

@@ -381,6 +381,71 @@ func TestReviewFixes(t *testing.T) {
 	}
 }
 
+// 預填來源（第二輪審查 Q-5）：預填的欄位列為待核對；人改過的欄位移除；重傳同種照片時，
+// 仍等於預填值的欄位換成新照片的讀值（沒讀到就清空），人改過的與其他種照片預填的欄位不動。
+func TestPrefilledFieldsAreTrackedAndReplacedOnReupload(t *testing.T) {
+	ctx := context.Background()
+	reading := func(protein, fat string, serving bool) *coldstart.LabelReading {
+		r := &coldstart.LabelReading{Columns: []string{coldstart.LabelPerServing}, Cells: []coldstart.LabelCell{
+			{Field: "protein", Basis: coldstart.LabelPerServing, Value: protein, Unit: "g"},
+			{Field: "fat", Basis: coldstart.LabelPerServing, Value: fat, Unit: "g"},
+		}}
+		if serving {
+			r.Cells = append(r.Cells, coldstart.LabelCell{Field: "serving_size", Value: "30", Unit: "g"})
+		}
+		return r
+	}
+	pre := coldstarttest.FakePreprocessor{
+		coldstart.KindBarcode: {Warnings: []string{}, Barcodes: []coldstart.BarcodeHit{{Format: "EAN13", Text: "4710088410108"}}},
+		coldstart.KindLabel:   {Warnings: []string{}, LabelReading: reading("2.1", "8.4", true)},
+	}
+	svc := coldstart.NewService(coldstarttest.NewMemStore(), coldstarttest.NewMemObjects(), pre, nil)
+	sub, _ := svc.Create(ctx, user)
+	if got := coldstart.PrefilledFields(sub.Draft); got == nil || len(got) != 0 {
+		t.Errorf("新的上傳沒有預填欄位，應為空切片：%#v", got)
+	}
+	sub, _ = svc.UploadImage(ctx, sub.ID, coldstart.KindBarcode, pngBytes(t, 40, 30))
+	sub, err := svc.UploadImage(ctx, sub.ID, coldstart.KindLabel, pngBytes(t, 40, 30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"barcode", "content_unit", "nutrition.per_serving.fat_g", "nutrition.per_serving.protein_g", "serving_size"}
+	if got := coldstart.PrefilledFields(sub.Draft); !slices.Equal(got, want) {
+		t.Fatalf("預填欄位 = %v，預期 %v", got, want)
+	}
+
+	// 組員把脂肪改成 9、其他照原樣存回：脂肪不再待核對
+	d := sub.Draft
+	d.Nutrition.PerServing.FatG = f(9)
+	d.Prefilled = nil // 前端送來的草稿不帶預填紀錄
+	sub, err = svc.SaveDraft(ctx, sub.ID, d, sub.Version())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = []string{"barcode", "content_unit", "nutrition.per_serving.protein_g", "serving_size"}
+	if got := coldstart.PrefilledFields(sub.Draft); !slices.Equal(got, want) {
+		t.Fatalf("改過脂肪後 = %v，預期 %v", got, want)
+	}
+
+	// 重傳較清楚的標示：蛋白質換成新讀值；新照片沒讀到份量（也就判斷不出單位）→ 兩者清空；
+	// 脂肪是人填的 → 不動；條碼來自條碼照片 → 不受影響
+	pre[coldstart.KindLabel] = coldstart.ImagePreprocess{Warnings: []string{}, LabelReading: reading("2.4", "8.8", false)}
+	sub, err = svc.UploadImage(ctx, sub.ID, coldstart.KindLabel, pngBytes(t, 50, 30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps := sub.Draft.Nutrition.PerServing
+	if *ps.ProteinG != 2.4 || *ps.FatG != 9 || sub.Draft.ServingSize != nil || sub.Draft.ContentUnit != nil ||
+		*sub.Draft.Barcode != "4710088410108" {
+		t.Errorf("重傳後：蛋白質 %v、脂肪 %v、份量 %v、單位 %v、條碼 %v",
+			*ps.ProteinG, *ps.FatG, sub.Draft.ServingSize, sub.Draft.ContentUnit, *sub.Draft.Barcode)
+	}
+	want = []string{"barcode", "nutrition.per_serving.protein_g"}
+	if got := coldstart.PrefilledFields(sub.Draft); !slices.Equal(got, want) {
+		t.Errorf("重傳後預填欄位 = %v，預期 %v", got, want)
+	}
+}
+
 func TestUploadLabelPrefillsOnlyEmptyFields(t *testing.T) {
 	ctx := context.Background()
 	reading := &coldstart.LabelReading{

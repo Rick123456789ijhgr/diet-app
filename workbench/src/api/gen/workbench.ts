@@ -109,6 +109,8 @@ export interface paths {
          *     - 營養標示照片讀到已確定欄基準的數值時，只填入草稿的空欄位（人已輸入的值不覆蓋）；
          *       單位不符、超過兩位小數或為負的讀值不填。草稿已有單位而標示的每 100 欄或份量單位不同時，
          *       每 100 的數值與份量不填。content_unit 空著時依標示填 g 或 ml。
+         *     - 預填的欄位記在 Submission.prefilled（待核對）。重傳同一種照片時，仍等於上次預填值的欄位
+         *       先清空，再以新照片的讀值預填；新照片沒讀到的欄位留空。人改過的欄位不受影響。
          */
         put: operations["uploadSubmissionImage"];
         post?: never;
@@ -1110,6 +1112,13 @@ export interface components {
             id: string;
             status: components["schemas"]["SubmissionStatus"];
             draft: components["schemas"]["Draft"];
+            /**
+             * @description 由照片預填、人尚未改過的草稿欄位（待核對），以欄位路徑表示，依字母排序，例如 barcode、
+             *     serving_size、nutrition.per_100.sodium_mg（路徑與錯誤回應的 field 相同）。
+             *     條碼來自條碼照片，其餘來自營養標示照片。儲存草稿時值與預填值不同的欄位即移除；
+             *     唯讀，由伺服器維護（儲存草稿的請求不帶此欄位）。
+             */
+            prefilled: string[];
             images: components["schemas"]["SubmissionImage"][];
             product_id?: string;
             reject_reason?: string;

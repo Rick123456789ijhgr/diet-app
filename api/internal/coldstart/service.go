@@ -152,7 +152,8 @@ func (s *Service) ImageData(ctx context.Context, id string, kind Kind) ([]byte, 
 }
 
 // UploadImage 保存照片原檔並做前處理。條碼照片解出唯一的條碼、且草稿尚未填條碼時預先填入；
-// 營養標示照片的讀取值預填到草稿的空欄位（prefillFromLabel）。邏輯驗證結果只隨照片保存、供提示，不阻擋確認。
+// 營養標示照片的讀取值預填到草稿的空欄位（prefillFromLabel）。預填的欄位記在 Draft.Prefilled，
+// 重傳同種照片時換成新照片的讀值（見 prefill.go）。邏輯驗證結果只隨照片保存、供提示，不阻擋確認。
 func (s *Service) UploadImage(ctx context.Context, id string, kind Kind, data []byte) (Submission, error) {
 	if err := s.ready(); err != nil {
 		return Submission{}, err
@@ -210,15 +211,20 @@ func (s *Service) UploadImage(ctx context.Context, id string, kind Kind, data []
 			return err
 		}
 		sub.Images = replaceImage(sub.Images, img)
-		if kind == KindBarcode && blank(sub.Draft.Barcode) {
-			if code, ok := uniqueBarcode(img.Preprocess.Barcodes); ok {
-				sub.Draft = sub.Draft.clone()
-				sub.Draft.Barcode = &code
+		// 預填只填空欄位（在交易內以最新的草稿判斷，不覆蓋組員剛存的值）。重傳時先清掉
+		// 舊照片預填、人還沒改過的值，再以新照片預填，並記下哪些欄位是預填的（見 prefill.go）
+		switch kind {
+		case KindBarcode:
+			base := dropPrefill(sub.Draft, KindBarcode)
+			next := base
+			if code, ok := uniqueBarcode(img.Preprocess.Barcodes); ok && blank(base.Barcode) {
+				next = base.clone()
+				next.Barcode = &code
 			}
-		}
-		// 營養標示讀取值只填空欄位（在交易內以最新的草稿判斷，不覆蓋組員剛存的值）
-		if kind == KindLabel {
-			sub.Draft = prefillFromLabel(sub.Draft, img.Preprocess.LabelReading)
+			sub.Draft = markPrefilled(base, next)
+		case KindLabel:
+			base := dropPrefill(sub.Draft, KindLabel)
+			sub.Draft = markPrefilled(base, prefillFromLabel(base, img.Preprocess.LabelReading))
 		}
 		out, err = tx.SaveSubmission(ctx, sub)
 		return err
@@ -253,7 +259,8 @@ func (s *Service) SaveDraft(ctx context.Context, id string, draft Draft, version
 		if err != nil {
 			return err
 		}
-		sub.Draft = draft
+		// 預填紀錄由伺服器維護：只保留值仍等於預填值的欄位（人改過就不再待核對）
+		sub.Draft = keepPrefill(sub.Draft, draft)
 		out, err = tx.SaveSubmission(ctx, sub)
 		return err
 	})
