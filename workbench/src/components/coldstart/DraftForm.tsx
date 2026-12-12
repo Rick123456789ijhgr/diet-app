@@ -18,7 +18,7 @@ import {
 } from '@/lib/coldstart'
 import { nutrientText } from '@/lib/text'
 
-import { Field, inputClass, TextInput } from './common'
+import { Field, inputClass, PENDING_TEXT, pendingClass, TextInput } from './common'
 
 type SimpleKey = Exclude<keyof FormValues, 'per_serving' | 'per_100' | 'content_unit'>
 
@@ -28,6 +28,7 @@ export function DraftForm({
   readOnly,
   invalid,
   missing,
+  pending = [],
   decodedBarcodes,
 }: {
   form: FormValues
@@ -37,6 +38,8 @@ export function DraftForm({
   invalid: readonly string[]
   /** 確認時後端回報缺少的欄位路徑 */
   missing: readonly string[]
+  /** 待核對的欄位路徑（由照片預填、還沒人改過；見 pendingFields） */
+  pending?: readonly string[]
   /** 條碼照片解出的條碼（供人確認後填入） */
   decodedBarcodes: string[]
 }) {
@@ -45,14 +48,17 @@ export function DraftForm({
     if (inMissing(missing, path) && fieldEmpty(form, path)) return '必填'
     return undefined
   }
+  const isPending = (path: string) => !readOnly && pending.includes(path)
   const simple = (key: SimpleKey, label: string, numeric = false, className?: string) => {
     const error = problem(key)
+    const marked = isPending(key)
     return (
-      <Field label={label} error={error} className={className}>
+      <Field label={label} error={error} pending={marked} className={className}>
         <TextInput
           name={key}
           value={form[key]}
           readOnly={readOnly}
+          className={marked && !error ? pendingClass : undefined}
           inputMode={numeric ? 'decimal' : undefined}
           aria-invalid={error ? true : undefined}
           onChange={(e) => {
@@ -66,8 +72,16 @@ export function DraftForm({
   const unitError = problem('content_unit')
   const suggestions = decodedBarcodes.filter((b) => b !== form.barcode.trim())
 
+  const pendingCount = readOnly ? 0 : pending.length
   return (
     <div className="flex flex-col gap-5">
+      {pendingCount > 0 && (
+        <p className="bg-warn-soft text-warn rounded-md px-3 py-2 text-xs">
+          有 {pendingCount}{' '}
+          個欄位由照片預填（黃底），請對照原圖核對；修改後即取消標示。重傳較清楚的照片時，
+          還沒改過的預填值會換成新照片的讀值。
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <div className="col-span-2 flex flex-col gap-1">
           {simple('barcode', '條碼')}
@@ -91,13 +105,13 @@ export function DraftForm({
         {simple('name', '品名', false, 'col-span-2')}
         {simple('brand', '品牌', false, 'col-span-2')}
         {simple('net_content', '淨重或容量', true)}
-        <Field label="單位" error={unitError}>
+        <Field label="單位" error={unitError} pending={isPending('content_unit')}>
           <select
             name="content_unit"
             value={form.content_unit}
             disabled={readOnly}
             aria-invalid={unitError ? true : undefined}
-            className={inputClass}
+            className={cn(inputClass, isPending('content_unit') && !unitError && pendingClass)}
             onChange={(e) => {
               const v = e.target.value as '' | ContentUnit
               setForm((f) => ({ ...f, content_unit: v }))
@@ -142,6 +156,7 @@ export function DraftForm({
                     value={form[b][k]}
                     readOnly={readOnly}
                     error={problem(`nutrition.${b}.${k}`)}
+                    pending={isPending(`nutrition.${b}.${k}`)}
                     onChange={(v) => setForm((f) => ({ ...f, [b]: { ...f[b], [k]: v } }))}
                   />
                 </td>
@@ -161,6 +176,7 @@ function NutrientInput({
   value,
   readOnly,
   error,
+  pending,
   onChange,
 }: {
   basis: Basis
@@ -169,15 +185,17 @@ function NutrientInput({
   value: string
   readOnly: boolean
   error?: string
+  pending?: boolean
   onChange: (v: string) => void
 }) {
+  // 表格中沒有空間放文字提示：待核對以底色標示，說明放在 title（也是無障礙描述）
   return (
     <TextInput
       name={`nutrition.${basis}.${nutrient}`}
       aria-label={label}
-      title={error}
+      title={error ?? (pending ? PENDING_TEXT : undefined)}
       inputMode="decimal"
-      className="tabular text-right"
+      className={cn('tabular text-right', pending && !error && pendingClass)}
       value={value}
       readOnly={readOnly}
       aria-invalid={error ? true : undefined}

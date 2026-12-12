@@ -45,6 +45,9 @@ export function ColdstartError({ error, className }: { error: unknown; className
   )
 }
 
+/** 待核對欄位的底色（與文字提示並用，不單靠顏色） */
+export const pendingClass = 'border-warn-mark bg-warn-soft'
+
 export const inputClass =
   'border-card-border bg-card focus-visible:border-primary h-8 w-full rounded-md border px-2.5 text-sm focus-visible:outline-none ' +
   'read-only:bg-hover disabled:bg-hover aria-[invalid=true]:border-danger aria-[invalid=true]:bg-danger-soft'
@@ -53,15 +56,20 @@ export function TextInput({ className, ...props }: ComponentProps<'input'>) {
   return <input type="text" className={cn(inputClass, className)} {...props} />
 }
 
-/** 欄位：標籤在上、輸入在下；invalid 時標紅並顯示說明。 */
+/** 待核對（由照片預填、還沒人改過）的說明文字 */
+export const PENDING_TEXT = '待核對：由照片預填，請對照原圖'
+
+/** 欄位：標籤在上、輸入在下；invalid 時標紅並顯示說明，pending（待核對）時在下方提示。 */
 export function Field({
   label,
   error,
+  pending,
   children,
   className,
 }: {
   label: string
   error?: string
+  pending?: boolean
   children: ReactNode
   className?: string
 }) {
@@ -74,6 +82,7 @@ export function Field({
         {children}
       </label>
       {error && <span className="text-danger text-xs">{error}</span>}
+      {!error && pending && <span className="text-warn text-xs">{PENDING_TEXT}</span>}
     </div>
   )
 }
