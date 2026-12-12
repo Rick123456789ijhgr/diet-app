@@ -144,6 +144,9 @@ func TestColdstartFlow(t *testing.T) {
 	if sub.Draft.Barcode == nil || *sub.Draft.Barcode != "4710088410108" || len(sub.Images) != 1 || sub.Images[0].Width != 40 {
 		t.Errorf("上傳後 = %+v", sub)
 	}
+	if len(sub.Prefilled) != 1 || sub.Prefilled[0] != "barcode" {
+		t.Errorf("預填的條碼應列為待核對：%v", sub.Prefilled)
+	}
 	resp = do(t, c, base, call{method: http.MethodGet, path: "/coldstart/submissions/" + id + "/images/barcode"})
 	expect(t, resp, http.StatusOK)
 	if resp.Header.Get("Content-Type") != "image/png" {
@@ -159,6 +162,9 @@ func TestColdstartFlow(t *testing.T) {
 	resp = do(t, c, base, call{method: http.MethodPut, path: "/coldstart/submissions/" + id + "/draft", body: draft, ifMatch: sub.UpdatedAt})
 	expect(t, resp, http.StatusOK)
 	saved := decode[api.Submission](t, resp)
+	if saved.Prefilled == nil || len(saved.Prefilled) != 1 {
+		t.Errorf("條碼照原樣存回，仍待核對（且回應的 prefilled 不是 null）：%v", saved.Prefilled)
+	}
 	if *saved.Draft.Nutrition.PerServing.ProteinG != 2.1 {
 		t.Errorf("數值應原樣保存：%v", *saved.Draft.Nutrition.PerServing.ProteinG)
 	}

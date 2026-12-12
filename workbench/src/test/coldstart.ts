@@ -94,6 +94,8 @@ export function addSubmission(patch: Partial<Submission> = {}): Submission {
     id: `s${coldstart.seq}`,
     status: 'draft',
     draft: {},
+    // 預填來源由後續的前端 PR 模擬；這裡先滿足規格的必填欄位
+    prefilled: [],
     images: [],
     created_by: TEST_USER,
     created_at: t,

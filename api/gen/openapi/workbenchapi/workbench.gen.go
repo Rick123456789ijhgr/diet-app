@@ -857,12 +857,18 @@ type Submission struct {
 	CreatedBy   User       `json:"created_by"`
 
 	// Draft 人工輸入中的欄位；草稿可缺欄位，確認時才檢查完整性
-	Draft        Draft             `json:"draft"`
-	Id           string            `json:"id"`
-	Images       []SubmissionImage `json:"images"`
-	ProductId    *string           `json:"product_id,omitempty"`
-	RejectReason *string           `json:"reject_reason,omitempty"`
-	Status       SubmissionStatus  `json:"status"`
+	Draft  Draft             `json:"draft"`
+	Id     string            `json:"id"`
+	Images []SubmissionImage `json:"images"`
+
+	// Prefilled 由照片預填、人尚未改過的草稿欄位（待核對），以欄位路徑表示，依字母排序，例如 barcode、
+	// serving_size、nutrition.per_100.sodium_mg（路徑與錯誤回應的 field 相同）。
+	// 條碼來自條碼照片，其餘來自營養標示照片。儲存草稿時值與預填值不同的欄位即移除；
+	// 唯讀，由伺服器維護（儲存草稿的請求不帶此欄位）。
+	Prefilled    []string         `json:"prefilled"`
+	ProductId    *string          `json:"product_id,omitempty"`
+	RejectReason *string          `json:"reject_reason,omitempty"`
+	Status       SubmissionStatus `json:"status"`
 
 	// UpdatedAt 樂觀鎖版本；寫入時放在 If-Match 標頭
 	UpdatedAt string `json:"updated_at"`

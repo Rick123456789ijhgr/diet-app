@@ -239,6 +239,7 @@ func submission(s coldstart.Submission) (api.Submission, error) {
 	if err := convert(s.Draft, &out.Draft); err != nil {
 		return out, err
 	}
+	out.Prefilled = coldstart.PrefilledFields(s.Draft)
 	if s.ProductID != "" {
 		out.ProductId = &s.ProductID
 	}
