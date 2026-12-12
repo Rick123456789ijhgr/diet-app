@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	api "github.com/your-org/diet-app/api/gen/openapi/workbenchapi"
 	"github.com/your-org/diet-app/api/internal/auth"
@@ -33,6 +34,15 @@ func ifMatch(v *api.IfMatch) string {
 		return ""
 	}
 	return *v
+}
+
+// requireIfMatch 用於確認與退回：If-Match 必帶（規格 IfMatchRequired）。沒帶時產生的路由已回 428；
+// 這裡另外擋下空值，否則 coldstart.Service 會把空字串當成「不檢查版本」。
+func requireIfMatch(v api.IfMatchRequired) (string, error) {
+	if strings.TrimSpace(v) == "" {
+		return "", errIfMatchRequired
+	}
+	return v, nil
 }
 
 func (h *handler) ListSubmissions(ctx context.Context, req api.ListSubmissionsRequestObject) (api.ListSubmissionsResponseObject, error) {
@@ -151,7 +161,11 @@ func (h *handler) ConfirmSubmission(ctx context.Context, req api.ConfirmSubmissi
 	if req.Body.AcceptWarnings != nil {
 		creq.AcceptWarnings = *req.Body.AcceptWarnings
 	}
-	sub, product, err := h.cs.Confirm(ctx, u.ID, req.SubmissionId, creq, ifMatch(req.Params.IfMatch))
+	version, err := requireIfMatch(req.Params.IfMatch)
+	if err != nil {
+		return nil, err
+	}
+	sub, product, err := h.cs.Confirm(ctx, u.ID, req.SubmissionId, creq, version)
 
 	var exists *coldstart.BarcodeExistsError
 	if errors.As(err, &exists) {
@@ -175,7 +189,11 @@ func (h *handler) RejectSubmission(ctx context.Context, req api.RejectSubmission
 	if _, err := currentUser(ctx); err != nil {
 		return nil, err
 	}
-	sub, err := h.cs.Reject(ctx, req.SubmissionId, req.Body.Reason, ifMatch(req.Params.IfMatch))
+	version, err := requireIfMatch(req.Params.IfMatch)
+	if err != nil {
+		return nil, err
+	}
+	sub, err := h.cs.Reject(ctx, req.SubmissionId, req.Body.Reason, version)
 	if err != nil {
 		return nil, err
 	}

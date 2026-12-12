@@ -35,6 +35,9 @@ func (e *Error) Error() string {
 var (
 	errNotImplemented = &Error{http.StatusNotImplemented, "NOT_IMPLEMENTED", "尚未實作", ""}
 	errDevToolsOff    = &Error{http.StatusNotFound, "NOT_FOUND", "開發工具未啟用（WORKBENCH_DEV_TOOLS=1）", ""}
+	// 確認與退回必帶 If-Match（規格 IfMatchRequired）
+	errIfMatchRequired = &Error{http.StatusPreconditionRequired, "PRECONDITION_REQUIRED",
+		"缺少 If-Match 標頭，請先取得目前版本（updated_at）再送出", "If-Match"}
 )
 
 // grpcStatus 是 gRPC 狀態碼對應的 HTTP 狀態碼；未列出者為 500。

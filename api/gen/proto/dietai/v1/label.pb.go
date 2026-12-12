@@ -393,7 +393,7 @@ type ParseLabelResponse struct {
 	Fields        []*LabelFieldValues    `protobuf:"bytes,3,rep,name=fields,proto3" json:"fields,omitempty"`
 	Lines         []string               `protobuf:"bytes,4,rep,name=lines,proto3" json:"lines,omitempty"` // OCR 文字框排成的文字行，由上到下
 	Boxes         []*OcrTextBox          `protobuf:"bytes,5,rep,name=boxes,proto3" json:"boxes,omitempty"`
-	Image         *ImageOutput           `protobuf:"bytes,6,opt,name=image,proto3" json:"image,omitempty"` // 前處理後、交給 OCR 的影像
+	Image         *ImageOutput           `protobuf:"bytes,6,opt,name=image,proto3" json:"image,omitempty"` // 前處理後、交給 OCR 的影像；直接附上檔案的請求只有寬高（見 ImageOutput）
 	Quad          []*Point               `protobuf:"bytes,7,rep,name=quad,proto3" json:"quad,omitempty"`   // 原圖上的表格四角（左上起順時針）；找不到或未定位時為空
 	Checks        []*LabelRuleResult     `protobuf:"bytes,8,rep,name=checks,proto3" json:"checks,omitempty"`
 	OcrEngine     string                 `protobuf:"bytes,9,opt,name=ocr_engine,json=ocrEngine,proto3" json:"ocr_engine,omitempty"` // 引擎、版本、模型與語言包

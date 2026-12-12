@@ -408,7 +408,9 @@ func (x *Ellipse) GetAngle() float64 {
 	return 0
 }
 
-// 影像型結果：開發模式回傳 artifact_id（由 WorkbenchService.GetArtifact 取得），否則直接附上
+// 影像型結果：開發模式回傳 artifact_id（由 WorkbenchService.GetArtifact 取得），否則直接附上。
+// 只供工作台檢視的中間影像（PreprocessLabelResponse.image、ParseLabelResponse.image）在直接附上
+// 檔案的請求中不附影像，data 留空，只有寬高。
 type ImageOutput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Data:
@@ -1153,7 +1155,7 @@ func (x *PreprocessLabelRequest) GetConfig() *ConfigOverride {
 
 type PreprocessLabelResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Image         *ImageOutput           `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`                               // 校正、修補、增強後的標示
+	Image         *ImageOutput           `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`                               // 校正、修補、增強後的標示；直接附上檔案的請求只有寬高（見 ImageOutput）
 	Quad          []*Point               `protobuf:"bytes,2,rep,name=quad,proto3" json:"quad,omitempty"`                                 // 原圖上的表格四角（左上起順時針）；找不到則為空
 	QuadMethod    string                 `protobuf:"bytes,3,opt,name=quad_method,json=quadMethod,proto3" json:"quad_method,omitempty"`   // contour／hough
 	GlareRatio    float64                `protobuf:"fixed64,4,opt,name=glare_ratio,json=glareRatio,proto3" json:"glare_ratio,omitempty"` // 光斑步驟未啟用時為 -1
