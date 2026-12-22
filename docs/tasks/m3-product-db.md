@@ -1,0 +1,292 @@
+# 任務書：模組三「產品資料庫」實作
+
+> 狀態：**草稿，待 Rick 審核第 3 節（Phase 0）與第 10 節待決定事項**；尚未開工
+> 對應：`docs/module-map.md` 模組三那行、ADR 0001（Go 唯一寫入者、Python 只讀 view）、`docs/tasks/workbench-react.md` 2.6 節（冷啟動資料表）
+> 使用方式：每次只交給 AI 工具一個 Phase；Phase 較大時拆成數個小 PR（依賴前一個的疊在它的分支上）。
+> **規劃書 6.1、9.2 不在 repo 中**：本任務書的資料表與冷啟動時一樣先依草稿設計；請提供這兩節，或確認「先依本草稿、差異之後以新的 migration 補上」。
+
+---
+
+## 0. 給 AI 工具的開場指示（每個 Phase 都先貼這段）
+
+1. 先讀 `CLAUDE.md`、`ai/CLAUDE.md`、`api/CLAUDE.md`、`db/CLAUDE.md`、`docs/module-map.md`，以及本 Phase 涉及資料夾的 `CLAUDE.md`；若與本任務書衝突，停下來回報，不要自行取捨。
+2. 動手前先列出「要新增或修改的檔案」與「預計的函式簽名」，等我確認後再寫程式。
+3. 只做本 Phase 列出的內容；範圍外的需求寫進 PR 描述的「後續事項」。
+4. `openapi/`、`proto/`、`db/migrations/` 不得自行修改（規則 3、8）；需要時只在 PR 描述寫出建議內容，由 Rick 決定。
+5. 完成後執行 `make test`、`make lint`，全部通過才算完成。
+
+---
+
+## 1. 範圍
+
+**白話說明**：模組三是「有真值的食物清單」。模組四要從這份清單找候選食物、把 LLM 說的數字換成資料庫的數字；模組五要用它算一餐、一天吃了多少。
+清單有兩個來源：**包裝產品**（冷啟動上傳、人工確認，已經有了）與**沒有包裝的食物**（食藥署「食品營養成分資料庫」，還沒有）。
+
+### 已經有的（模組二與冷啟動完成的部分）
+
+- 資料表 `products`、`nutrition_facts`、`product_images`（`000002_coldstart`），由冷啟動上傳寫入。
+- Go `product.Service.ByGTIN`：以條碼查產品與目前有效的營養標示（APP 的 `GET /products/by-barcode/{code}`）。
+
+### 要做
+
+- **食藥署食品營養成分資料**：資料表、Go 匯入指令。
+- **品名別名**：一個產品或食物可以有多個名稱（俗名、簡稱），供模組四以名稱找候選、日後發票品項對應。
+- **給 Python 的資料契約**：`ai_*` view、唯讀角色；Python 端的 `FoodCatalog` 介面、記憶體假實作與讀 view 的正式實作。
+- **給 Go 其他領域的入口**：`product` 套件以「品項」（產品或食物）查營養值，供 `diary`、`nutrition`、`profile` 使用。
+- **開發工作台「產品資料庫」頁面**（應做）：檢視清單、別名與 Python 讀到的內容。
+
+### 不做（本模組範圍外）
+
+- RAG 的比對與排序方法（模組四）：模組三只提供資料與讀取方式。
+- 飲食紀錄、個人資料的資料表（`diary`、`profile`，模組四、五各自的任務書）：本任務書只決定它們如何指到一個品項（第 2.2 節）。
+- 電子發票解析（模組二 Phase 3，暫緩）與發票品項對應產品：發票解析完成後另開 Phase（第 9 節）。
+- 價格、Open Food Facts、向量檢索：第 9 節。
+- Flutter APP：`app/` 尚未建立。
+
+---
+
+## 2. 共通設計約定
+
+### 2.1 資料怎麼流動
+
+```
+冷啟動上傳（組員確認） ──▶ products / nutrition_facts ─┐
+食藥署資料（Go 匯入指令）──▶ foods ─────────────────────┼─▶ ai_food_items_v1 ──唯讀──▶ Python adapters/db ──▶ FoodCatalog（模組四、五）
+別名（匯入、工作台）    ──▶ food_aliases ───────────────┘    ai_food_aliases_v1
+                                    │
+                                    └──▶ Go product.Service（diary、nutrition、profile 經介面呼叫）
+```
+
+- **寫入只由 Go**（規則 2）：匯入指令、冷啟動、工作台的別名編輯都在 Go。
+- **Python 只讀 `ai_*` view**（`db/CLAUDE.md`）：view 是 Go 與 Python 的資料契約，欄位變更就開新版（`_v2`），舊版保留到 Python 改完為止，並在 PR 中通知 ai 負責人。
+- **view 不外露帳號資料**：不含 `created_by`、`confirmed_by` 等使用者欄位。
+
+### 2.2 品項的識別方式
+
+- 一個「品項」是 `(item_kind, item_id)`：`item_kind` 為 `product`（包裝產品，`products.id`）或 `food`（食藥署食物，`foods.id`）。
+- 模組四、五的資料表要指到品項時，用**兩個可為空的外鍵加 `CHECK` 恰好一個**（`product_id`、`food_id`），不用單一多型欄位，資料庫才能檢查外鍵。
+- 飲食紀錄應同時保存當下算出的營養值（快照），資料庫日後更新不改變過去的紀錄（由模組四、五的任務書決定，這裡只提醒）。
+
+### 2.3 數字規則
+
+- 營養數值只來自資料庫（規則 1）：產品來自人工確認的標示，食物來自食藥署資料原值。
+- **缺值是 `NULL`，不是 0**：食藥署資料有些營養素沒有分析值，照實存成 `NULL`；計算時如何呈現「不完整」由模組五決定。
+- 數值在 Go 以十進位字串傳遞（沿用 `product.Nutrition`），在 Python 以 `Decimal`；不經浮點數轉換後再存回。
+- 只有「每份」標示的產品，每 100 公克（毫升）由 view 以 SQL 換算（`每份值 × 100 ÷ 每份量`，不捨入），並以 `per_100_source` 標明是換算值（第 10 節 M3-D4）。
+- 毫升的產品不換算成公克（密度未知）；`unit` 照實給 `g` 或 `ml`，份量單位的處理由模組四決定。
+
+### 2.4 測試資料原則
+
+- 不把食藥署原始檔放進 git（第 10 節 M3-D1）；測試用手寫的小型 CSV（幾列，欄位名稱與正式檔相同）。
+- Go 資料庫測試沿用 `pgstore` 的方式（CI 有 Postgres，`TEST_DATABASE_URL`；本機沒有時略過）。
+- Python 單元測試用記憶體假實作，不連資料庫；讀 view 的正式實作另有需要 Postgres 的整合測試（標記後在 CI 執行）。
+- 別名正規化在 Go 寫入、Python 查詢兩邊都會做，兩邊共用同一份測試向量（JSON），確保結果一致。
+
+---
+
+## 3. Phase 0：規格（由 Rick 主導，AI 只起草）
+
+本 Phase 不寫程式。下列內容是建議，由 Rick 決定採用與否並親自寫入 `db/migrations/`。
+
+### 3.1 migration 草稿：`000003_food_catalog`
+
+```sql
+-- 食藥署食品營養成分資料：每 100 公克可食部分。
+-- 只新增不修改：匯入新版資料時新增列，舊列填 superseded_at（比照 nutrition_facts）。
+CREATE TABLE foods (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source          TEXT        NOT NULL CHECK (source IN ('fda_tw')),
+    source_code     TEXT        NOT NULL,              -- 原資料的整合編號
+    source_version  TEXT        NOT NULL,              -- 資料版本（例如發布年月），匯入時指定
+    name            TEXT        NOT NULL,              -- 樣品名稱
+    category        TEXT,                              -- 食品分類
+    description     TEXT,                              -- 內容物描述
+    energy_kcal     NUMERIC(10,2) CHECK (energy_kcal >= 0),       -- NULL＝原資料沒有分析值，不是 0
+    protein_g       NUMERIC(10,2) CHECK (protein_g >= 0),
+    fat_g           NUMERIC(10,2) CHECK (fat_g >= 0),
+    saturated_fat_g NUMERIC(10,2) CHECK (saturated_fat_g >= 0),
+    trans_fat_g     NUMERIC(10,2) CHECK (trans_fat_g >= 0),
+    carbohydrate_g  NUMERIC(10,2) CHECK (carbohydrate_g >= 0),
+    sugar_g         NUMERIC(10,2) CHECK (sugar_g >= 0),
+    sodium_mg       NUMERIC(10,2) CHECK (sodium_mg >= 0),
+    imported_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    superseded_at   TIMESTAMPTZ,
+    UNIQUE (source, source_code, source_version)
+);
+CREATE UNIQUE INDEX foods_current_idx ON foods (source, source_code) WHERE superseded_at IS NULL;
+
+-- 品名別名：指到產品或食物其中之一。
+CREATE TABLE food_aliases (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    product_id  UUID        REFERENCES products(id),
+    food_id     UUID        REFERENCES foods(id),
+    alias       TEXT        NOT NULL,                  -- 原樣
+    normalized  TEXT        NOT NULL,                  -- 第 10 節 M3-D6 的規則，由 Go 計算
+    source      TEXT        NOT NULL CHECK (source IN ('fda_common_name', 'manual')),
+    created_by  UUID        REFERENCES users(id),      -- 匯入的為 NULL
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK ((product_id IS NULL) <> (food_id IS NULL))
+);
+CREATE UNIQUE INDEX food_aliases_item_idx
+    ON food_aliases (COALESCE(product_id, food_id), normalized);
+CREATE INDEX food_aliases_normalized_idx ON food_aliases (normalized);
+```
+
+### 3.2 view 草稿（Python 的資料契約）
+
+| view | 一列是 | 欄位 |
+| --- | --- | --- |
+| `ai_food_items_v1` | 一個目前有效的品項 | `item_kind`、`item_id`、`name`、`brand`（食物為 NULL）、`category`（產品為 NULL）、`gtin`（食物為 NULL）、`unit`（`g`／`ml`；食物一律 `g`）、`serving_size`、八項營養素（每 100 公克／毫升，可為 NULL）、`per_100_source`（`label`／`derived_from_serving`／`fda_tw`／NULL＝產品沒有可用的標示） |
+| `ai_food_aliases_v1` | 一個別名 | `item_kind`、`item_id`、`alias`、`normalized`、`source` |
+
+- 產品的八項營養素：有 `per_100` 標示時用它；只有 `per_serving` 且有 `serving_size` 時以 SQL 換算；都沒有時為 NULL。只取 `superseded_at IS NULL` 的標示。
+- 食物只取 `superseded_at IS NULL` 的列。
+- 產品的品名、品牌不另存成別名：view 的 `name`、`brand` 已經提供，Python 自行納入比對。
+
+### 3.3 唯讀角色
+
+```sql
+-- 群組角色：不能登入，只有 ai_* view 的讀取權限。登入帳號與密碼不寫在 migration 裡。
+CREATE ROLE ai_reader NOLOGIN;
+GRANT USAGE ON SCHEMA public TO ai_reader;
+GRANT SELECT ON ai_food_items_v1, ai_food_aliases_v1 TO ai_reader;
+```
+
+- 登入帳號 `diet_ai_readonly`（`.env.example` 的 `AI_DB_USER`）由部署腳本建立並 `GRANT ai_reader`，密碼取自環境變數。`deploy/docker-compose.yml` 第 54 行「角色與 view 尚未由 migration 建立」的註解在此時更新。
+- view 以擁有者的權限讀取底層資料表，`ai_reader` 不需要也不應該有資料表的權限。
+- down migration：撤銷授權、刪除 view、資料表，最後刪除 `ai_reader`（角色是整個 Postgres 共用的，刪除前要先撤銷所有授權）。
+
+### 3.4 OpenAPI、proto
+
+本模組的 Phase 1–4 **不需要**改 `openapi/openapi.yaml` 或 `proto/`。Phase 5（工作台頁面）的 `workbench.yaml` 變更比照模組二 Phase 5，由 Rick 同意後才改。
+
+---
+
+## 4. Phase 1：資料契約的程式介面與假實作（Python＋Go，必做，**不需要 migration，可立刻開工**）
+
+**目的**：讓模組四、五的組員**現在**就能照介面寫程式，用假資料測試；Phase 2 之後換成正式實作，呼叫端不用改。
+
+**Python（`ai/src/dietai/`）：**
+
+- `domain/food.py`：
+  - `FoodItem`（Pydantic，frozen）：`kind`（`product`／`food`）、`id`、`name`、`brand`、`category`、`gtin`、`unit`、`serving_size`、`per_100`（八項，`Decimal | None`）、`per_100_source`、`aliases`（`tuple[str, ...]`）。欄位與第 3.2 節 view 一一對應。
+  - `FoodCatalog`（`typing.Protocol`）：`items() -> Sequence[FoodItem]`（全部目前有效的品項）、`get(kind, id) -> FoodItem | None`。
+  - `normalize_alias(text) -> str`：第 10 節 M3-D6 的正規化規則。
+- `adapters/db/memory.py`：`InMemoryCatalog`，可由 JSON 檔載入；附一份**手寫的示範資料**（約 20 筆，含產品、食物、缺值、`ml` 產品、只有每份標示的產品），供模組四、五的測試與開發使用。
+- `adapters/__init__.py` 轉出 `FoodCatalog`（比照 `OcrEngine`）。
+
+**Go（`api/internal/product/`）：**
+
+- `ItemRef{Kind, ID}`、`Item`（同上欄位，數值為十進位字串）。
+- `Service.Item(ctx, ref) (Item, error)`：供 `diary`、`nutrition`、`profile` 取得一個品項的每 100 營養值；找不到回傳 `ErrNotFound`。
+- `Repository` 介面加上對應方法；本 Phase 只有測試用的假實作，正式實作在 Phase 2。
+
+**共用：** 別名正規化的測試向量（JSON，放在兩邊都能讀的位置，不放 `db/`），Go 與 Python 的測試都讀它。
+
+**驗收：** 假實作通過介面測試；示範資料涵蓋上述各種情況；Go 與 Python 對同一份測試向量的正規化結果相同。
+
+---
+
+## 5. Phase 2：資料表與 Go 正式實作（Go，必做）
+
+**前提：** Phase 0 的 migration 已由 Rick 合併、`make gen` 完成。
+
+- `pgstore` 實作 `product.Repository` 的 `Item`：產品沿用 `ByGTIN` 的查詢方式，食物查 `foods`；每 100 換算與 view 的規則一致（測試中比對 Go 結果與 view 的結果）。
+- 別名寫入：`product.Service.AddAlias(ctx, ref, alias, by)`，以 `normalize_alias` 的 Go 版計算 `normalized`；同一品項重複時回傳有代碼的錯誤（`ALIAS_EXISTS`）。
+- `deploy/` 的唯讀帳號建立腳本（第 3.3 節）。
+
+**驗收：** 只有每份標示的產品換算正確；`ml` 產品不換算成公克；被取代的標示、被取代的食物不出現；`diet_ai_readonly` 讀得到 view、讀不到 `products`、`users`（以 Postgres 測試驗證權限）。
+
+---
+
+## 6. Phase 3：食藥署資料匯入（Go，必做）
+
+**檔案：** `api/cmd/fdaimport/`（只負責解析參數與組裝）、`api/internal/product/fda/`（解析，純函式）。
+
+```bash
+go run ./cmd/fdaimport --file <下載的檔案> --version <資料版本>
+```
+
+- 先把資料來源、版本、下載網址、授權條款與欄位對照寫進 `fda/doc.go`；**欄位名稱以實際檔案為準**，匯入前逐欄確認（尤其熱量有無多種計算方式、糖與反式脂肪的欄位名稱）。
+- 解析與寫入分開：`fda.Parse(r io.Reader) ([]Food, []Warning, error)` 不碰資料庫，以表格驅動測試。
+- 空白、`-`、「未檢出」等非數值照第 10 節 M3-D3 的規則轉成 `NULL` 或 0，**每一種寫法都列在 `doc.go`**，未列出的寫法回傳警告並存成 `NULL`，不猜。
+- 俗名欄位拆成多個別名（`source = 'fda_common_name'`）。
+- 同一版本重跑不重複寫入；匯入新版本時，舊版的列填 `superseded_at`，別名複製到新列。
+- 記錄匯入檔的 SHA-256 與筆數，輸出摘要（新增、取代、警告數）。
+
+**驗收：** 小型測試 CSV 涵蓋各種缺值寫法、多個俗名、重跑、版本更新；匯入後 `ai_food_items_v1` 查得到，`NULL` 沒有被當成 0。
+
+---
+
+## 7. Phase 4：Python 讀取 view 的正式實作（Python，必做）
+
+**前提：** Phase 2 已合併（view 與唯讀角色存在）。
+
+- `adapters/db/catalog.py`：`PostgresCatalog`（psycopg，已在 `ai/pyproject.toml` 的 `server` extra），只查 `ai_food_items_v1`、`ai_food_aliases_v1`，組成 `FoodItem`。
+- 連線字串取自 `DATABASE_URL`（docker-compose 已設定為唯讀帳號）。
+- 何時重新讀取（啟動時整批載入、定期更新）由模組四決定；本 Phase 只提供一次讀取全部的方法。
+- 整合測試：建立 view 後比對 `PostgresCatalog` 與 `InMemoryCatalog` 對同一份資料的結果；需要 Postgres，以 marker 標記並在 CI 執行。
+
+**驗收：** 以唯讀帳號連線可讀；數值為 `Decimal`、`NULL` 為 `None`；欄位與 Phase 1 的 `FoodItem` 完全一致。
+
+---
+
+## 8. Phase 5：工作台「產品資料庫」頁面（應做）
+
+- 依名稱或別名搜尋品項，顯示來源、每 100 營養值、缺值、`per_100_source`、別名。
+- 新增別名（`manual`，需登入，比照冷啟動）。
+- 顯示「Python 讀到的內容」：經 gRPC 由 Python 回傳 `FoodCatalog.get` 的結果，確認兩邊一致。
+- `workbench.yaml`／`workbench.proto` 的變更比照 Phase 0，由 Rick 同意後才改。
+
+---
+
+## 9. 後續事項（本任務書不做，各自另開）
+
+- **發票品項對應產品**：模組二 Phase 3（電子發票解析）完成後。需要發票儲存的資料表與品名比對規則；別名表在這裡會用到。
+- **價格**：由發票取得，需要新的資料表。
+- **Open Food Facts**：需要 `products.source` 新增來源與 migration；數值只當候選，不寫入 `nutrition_facts`（模組二任務書 9.1 節）。
+- **向量檢索**：`000001` 已啟用 `vector`。第一版的品項數量可在記憶體中以文字比對；比對效果不夠時再開 migration 加向量欄位（向量由 Python 以現成模型計算、經 gRPC 回傳，由 Go 寫入；規則 2、5）。
+- **使用者修正回流成別名**：APP 上線、`diary` 完成後，使用者把 LLM 的辨識結果改成某個品項時，是否自動加入別名（需要審核機制）。
+- **營養計算的數值型別**：`internal/nutrition` 目前用 `float64`，`product` 用十進位字串；兩者的轉換點與捨入規則由模組五決定。
+
+---
+
+## 10. 待決定事項（附建議；請 Rick 逐項回覆「同意」或要改的地方）
+
+| # | 問題 | 建議 | 其他選項 |
+| --- | --- | --- | --- |
+| M3-D1 | 食藥署資料的版本、來源、要不要放進 git | 原始檔不進 git；匯入指令讀本機檔，資料庫記錄版本，匯入摘要記錄 SHA-256；下載網址與版本寫在 `fda/doc.go` | 原始檔放進 git（可重現，但檔案大、授權須確認） |
+| M3-D2 | 沒有包裝的食物與產品放同一張表嗎 | 分開兩張表（欄位、缺值、來源都不同），由 view 合併；其他資料表以兩個可為空的外鍵指到品項（第 2.2 節） | 合併成一張 `food_items` 主表，`products`、`foods` 掛在下面（要改 `products`） |
+| M3-D3 | 食藥署的缺值與「未檢出」 | 沒有分析值存 `NULL`；「未檢出」等明確表示含量極低的寫法存 0；每一種寫法列表由人確認 | 一律存 `NULL` |
+| M3-D4 | 只有每份標示的產品的每 100 值 | view 以 SQL 換算、不捨入，附 `per_100_source`；捨入只在顯示時做 | view 只給原始標示，由使用端換算（Go、Python 各寫一次，容易不一致） |
+| M3-D5 | 唯讀帳號怎麼建立 | migration 建 `ai_reader`（不能登入）並授權；登入帳號與密碼由部署腳本建立 | migration 直接建登入帳號（密碼會進 git，不建議） |
+| M3-D6 | 別名正規化規則 | Unicode NFKC（全形轉半形）、英文轉小寫、去除所有空白；不做簡繁轉換、不刪標點以外的字 | 另外去除標點；簡繁轉換（需要新套件與對照表） |
+| M3-D7 | 規劃書 6.1、9.2 | 先依本草稿實作，差異之後以新的 migration 補上（冷啟動時的做法） | 提供這兩節後再開工 |
+
+---
+
+## 11. 模組四、五現在就能開始的部分
+
+不必等模組三：
+
+- **模組四**：VLM 的結構化輸出（Pydantic 模型、提示、快取鍵）、`adapters/llm`、自我一致性。候選檢索與數值替換在 Phase 1 合併後即可用 `InMemoryCatalog` 開發。
+- **模組五**：BMR、TDEE、DRIs 的計算與需求比對（Go `profile`、Python `analytics`）、缺口偵測與建議規則；營養計算可先用 `InMemoryCatalog` 或 Go 的假 `Repository`。
+- **兩者都需要**：各自的資料表（飲食紀錄、個人資料）要另寫任務書與 migration，指到品項的方式照第 2.2 節。
+
+---
+
+## 12. 開工後的決議紀錄
+
+開工後遇到的衝突或未定義處，依 Phase 記在本節之下（比照模組二任務書第 10 節）。
+
+---
+
+## 13. 完成定義（每個 Phase 都適用）
+
+- [ ] 新增的公開函式都有型別標註與 docstring。
+- [ ] 單元測試涵蓋正常、缺漏與失敗情況；不依賴網路或真實的食藥署檔案；需要 Postgres 的測試在 CI 執行。
+- [ ] lint、型別檢查、測試全部通過；CI 綠燈。
+- [ ] 新依賴鎖定版本。
+- [ ] `docs/module-map.md` 模組三那行更新為實際的套件與函式。
+- [ ] view 欄位有變更時，PR 描述註明並通知 ai 負責人（`db/CLAUDE.md`）。
+- [ ] PR 描述列出：完成項目、後續事項，以及需要 Rick 決定的規格變更。
