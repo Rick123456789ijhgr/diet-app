@@ -107,7 +107,8 @@ func TestItemServiceNotFound(t *testing.T) {
 
 type badRepo struct{ it Item }
 
-func (b badRepo) Item(context.Context, ItemRef) (Item, error) { return b.it, nil }
+func (b badRepo) Item(context.Context, ItemRef) (Item, error)                     { return b.it, nil }
+func (b badRepo) AddAlias(context.Context, ItemRef, string, string, string) error { return nil }
 
 func TestItemServiceRejectsBadData(t *testing.T) {
 	it := validFood()
@@ -154,6 +155,72 @@ func TestLoadMemoryItemsRejectsUnknownNutrient(t *testing.T) {
 	doc := `{"items":[{"kind":"food","id":"` + foodID + `","name":"x","unit":"g","per_100_source":"fda_tw","per_100":{"fiber_g":"1"}}]}`
 	if _, err := LoadMemoryItems(strings.NewReader(doc)); err == nil {
 		t.Error("未知的營養素欄位應回傳錯誤")
+	}
+}
+
+func TestItemServiceAddAlias(t *testing.T) {
+	const userID = "00000000-0000-4000-8000-000000000001"
+	food := validFood()
+	food.Aliases = []string{"白米飯"}
+	repo, err := NewMemoryItems(validProduct(), food)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewItemService(repo)
+	ctx := context.Background()
+
+	// 正常新增（會去掉頭尾空白）
+	if err := svc.AddAlias(ctx, food.Ref, "  米飯  ", userID); err != nil {
+		t.Fatalf("新增別名：%v", err)
+	}
+	got, err := svc.Item(ctx, food.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Aliases, []string{"白米飯", "米飯"}) {
+		t.Errorf("Aliases = %v, want [白米飯 米飯]", got.Aliases)
+	}
+
+	// 正規化後與既有別名重複（含全形空白與大小寫）：回 ALIAS_EXISTS
+	if err := svc.AddAlias(ctx, validProduct().Ref, "Coca Cola", ""); err != nil {
+		t.Fatalf("新增產品別名：%v", err)
+	}
+	for _, tc := range []struct {
+		ref   ItemRef
+		alias string
+	}{
+		{food.Ref, "白　米 飯"},
+		{validProduct().Ref, "ＣＯＣＡ　ｃｏｌａ"},
+	} {
+		err := svc.AddAlias(ctx, tc.ref, tc.alias, userID)
+		var coded *CodedError
+		if !errors.Is(err, ErrAliasExists) || !errors.As(err, &coded) || coded.Code != "ALIAS_EXISTS" {
+			t.Errorf("重複別名 %q：err = %v，want ALIAS_EXISTS", tc.alias, err)
+		}
+	}
+
+	// 空白或正規化後為空：回 INVALID_ALIAS
+	for _, blank := range []string{"", "   ", "\u3000\t\n"} {
+		err := svc.AddAlias(ctx, food.Ref, blank, userID)
+		var coded *CodedError
+		if !errors.Is(err, ErrInvalidAlias) || !errors.As(err, &coded) || coded.Code != "INVALID_ALIAS" {
+			t.Errorf("空白別名 %q：err = %v，want INVALID_ALIAS", blank, err)
+		}
+	}
+
+	// 找不到品項或 ref 格式錯誤
+	for _, ref := range []ItemRef{
+		{KindProduct, foodID},
+		{KindFood, "not-uuid"},
+	} {
+		if err := svc.AddAlias(ctx, ref, "別名", userID); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%+v：err = %v，want ErrNotFound", ref, err)
+		}
+	}
+
+	// 建立者 ID 格式不對
+	if err := svc.AddAlias(ctx, food.Ref, "新別名", "not-a-uuid"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("建立者 ID 不合法應回傳錯誤，得到 %v", err)
 	}
 }
 

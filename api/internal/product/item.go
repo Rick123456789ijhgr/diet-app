@@ -5,6 +5,24 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
+)
+
+// CodedError 是帶有穩定英文錯誤代碼的領域錯誤（例如 ALIAS_EXISTS），
+// 供 HTTP handler 轉成 {"code","message","field"}。
+type CodedError struct {
+	Code    string
+	Field   string
+	Message string
+}
+
+func (e *CodedError) Error() string { return e.Code + ": " + e.Message }
+
+var (
+	// ErrAliasExists 表示同一品項已有正規化後相同的別名（ALIAS_EXISTS）。
+	ErrAliasExists = &CodedError{Code: "ALIAS_EXISTS", Field: "alias", Message: "這個品項已經有相同的別名"}
+	// ErrInvalidAlias 表示別名空白或正規化後為空（INVALID_ALIAS）。
+	ErrInvalidAlias = &CodedError{Code: "INVALID_ALIAS", Field: "alias", Message: "別名不可為空"}
 )
 
 // ItemKind 是品項的種類：包裝產品（products）或食藥署食物（foods）。
@@ -158,14 +176,18 @@ func isZero(v string) bool {
 	return true
 }
 
-// ItemRepository 讀取品項；正式實作在 Phase 2（internal/pgstore，需要 foods 資料表）。
+// ItemRepository 讀取品項與寫入別名；正式實作在 internal/pgstore（DB.Items）。
 // 開發與測試用 MemoryItems。
 type ItemRepository interface {
 	// Item 回傳目前有效的品項；找不到時回傳 ErrNotFound。
 	Item(ctx context.Context, ref ItemRef) (Item, error)
+	// AddAlias 為目前有效的品項新增一筆手動別名（source = 'manual'）。
+	// 找不到品項（含已被取代的食物）時回傳 ErrNotFound；同一品項已有相同的 normalized 時回傳 ErrAliasExists。
+	// by 為建立者使用者 UUID，空字串表示無指定建立者（NULL）。
+	AddAlias(ctx context.Context, ref ItemRef, alias, normalized, by string) error
 }
 
-// ItemService 是 diary、nutrition、profile 等領域取得品項營養值的入口。
+// ItemService 是 diary、nutrition、profile 與工作台存取品項與別名的入口。
 type ItemService struct {
 	repo ItemRepository
 }
@@ -190,6 +212,29 @@ func (s *ItemService) Item(ctx context.Context, ref ItemRef) (Item, error) {
 		return Item{}, fmt.Errorf("product: 品項 %s %s: %w", ref.Kind, ref.ID, err)
 	}
 	return it, nil
+}
+
+// AddAlias 為品項新增手動別名，並以 NormalizeAlias 計算正規化值。
+//
+// alias 頭尾空白會先去掉；空白或正規化後為空回傳 ErrInvalidAlias（INVALID_ALIAS）；
+// ref 格式不對或品項不存在回傳 ErrNotFound；同一品項重複回傳 ErrAliasExists（ALIAS_EXISTS）。
+// by 為建立者使用者 UUID，可為空字串。
+func (s *ItemService) AddAlias(ctx context.Context, ref ItemRef, alias, by string) error {
+	trimmed := strings.TrimSpace(alias)
+	normalized := NormalizeAlias(trimmed)
+	if trimmed == "" || normalized == "" {
+		return ErrInvalidAlias
+	}
+	if ref.Validate() != nil {
+		return ErrNotFound
+	}
+	if by != "" && !uuidPattern.MatchString(by) {
+		return fmt.Errorf("product: 建立者 ID %q 不是小寫 UUID", by)
+	}
+	if err := s.repo.AddAlias(ctx, ref, trimmed, normalized, by); err != nil {
+		return fmt.Errorf("product: 新增別名 %s %s: %w", ref.Kind, ref.ID, err)
+	}
+	return nil
 }
 
 func canonicalizeItem(it *Item) error {

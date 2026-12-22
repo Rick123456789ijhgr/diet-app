@@ -28,9 +28,9 @@ up:
 down:
 	docker compose -f deploy/docker-compose.yml --env-file .env down
 
-# 只啟動 Postgres、MinIO 並套用 migration（工作台的冷啟動上傳需要；Go 與 Python 由 make workbench 啟動）
+# 只啟動 Postgres、MinIO、套用 migration 並建立 Python 唯讀帳號（工作台的冷啟動上傳與模組三需要；Go 與 Python 由 make workbench 啟動）
 db-up:
-	docker compose -f deploy/docker-compose.yml --env-file .env up -d db minio migrate
+	docker compose -f deploy/docker-compose.yml --env-file .env up -d db minio migrate init-ai-reader
 
 # 建立 ai/.venv 並安裝開發所需套件（含工作台、gRPC 服務與 Tesseract OCR 的 pytesseract）
 setup:
