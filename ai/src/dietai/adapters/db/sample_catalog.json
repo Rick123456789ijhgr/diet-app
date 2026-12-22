@@ -1,0 +1,124 @@
+{
+  "note": "示範資料：品名、品牌、條碼與數值皆為虛構或約略值，不是真實產品，也不是食藥署原值；只供模組四、五的測試與開發使用。derived_from_serving 的每 100 值依每份值 × 100 ÷ 每份量換算，每份值列在 ai/tests/domain/test_memory_catalog.py；條碼的檢查碼正確。",
+  "items": [
+    {
+      "kind": "product", "id": "00000000-0000-4000-8000-000000000001",
+      "name": "無糖綠茶", "brand": "示範牌", "gtin": "00000000000017", "unit": "ml", "serving_size": "600",
+      "per_100": {"energy_kcal": "0", "protein_g": "0", "fat_g": "0", "saturated_fat_g": "0", "trans_fat_g": "0", "carbohydrate_g": "0", "sugar_g": "0", "sodium_mg": "8"},
+      "per_100_source": "label"
+    },
+    {
+      "kind": "product", "id": "00000000-0000-4000-8000-000000000002",
+      "name": "原味優酪乳", "brand": "示範牌", "gtin": "00000000000024", "unit": "ml", "serving_size": "200",
+      "per_100": {"energy_kcal": "68", "protein_g": "3", "fat_g": "2.5", "saturated_fat_g": "1.6", "trans_fat_g": "0", "carbohydrate_g": "8.4", "sugar_g": "7.9", "sodium_mg": "45"},
+      "per_100_source": "label", "aliases": ["優酪乳"]
+    },
+    {
+      "kind": "product", "id": "00000000-0000-4000-8000-000000000003",
+      "name": "蘇打餅乾", "brand": "示範牌", "gtin": "00000000000031", "unit": "g", "serving_size": "25",
+      "per_100": {"energy_kcal": "480", "protein_g": "10", "fat_g": "18", "saturated_fat_g": "8.4", "trans_fat_g": "0", "carbohydrate_g": "71.2", "sugar_g": "4.8", "sodium_mg": "640"},
+      "per_100_source": "derived_from_serving"
+    },
+    {
+      "kind": "product", "id": "00000000-0000-4000-8000-000000000004",
+      "name": "牛奶巧克力棒", "brand": "示範牌", "gtin": "00000000000048", "unit": "g", "serving_size": "40",
+      "per_100": {"energy_kcal": "535", "protein_g": "7.2", "fat_g": "30.5", "saturated_fat_g": "18.3", "trans_fat_g": "0.1", "carbohydrate_g": "58", "sugar_g": "50.1", "sodium_mg": "95"},
+      "per_100_source": "label", "aliases": ["巧克力"]
+    },
+    {
+      "kind": "product", "id": "00000000-0000-4000-8000-000000000005",
+      "name": "水煮鮪魚罐頭", "brand": "示範海產", "gtin": "00000000000055", "unit": "g", "serving_size": "60",
+      "per_100": {"energy_kcal": "105", "protein_g": "24.5", "fat_g": "0.8", "saturated_fat_g": "0.3", "trans_fat_g": "0", "carbohydrate_g": "0", "sugar_g": "0", "sodium_mg": "320"},
+      "per_100_source": "label", "aliases": ["鮪魚罐", "Tuna 罐頭"]
+    },
+    {
+      "kind": "product", "id": "00000000-0000-4000-8000-000000000006",
+      "name": "紅燒牛肉風味泡麵", "brand": "示範食品", "gtin": "00000000000062", "unit": "g", "serving_size": "50",
+      "per_100": {"energy_kcal": "452", "protein_g": "9", "fat_g": "18.6", "saturated_fat_g": "8.8", "trans_fat_g": "0", "carbohydrate_g": "62.4", "sugar_g": "3.2", "sodium_mg": "1820"},
+      "per_100_source": "derived_from_serving", "aliases": ["泡麵", "牛肉麵"]
+    },
+    {
+      "kind": "product", "id": "00000000-0000-4000-8000-000000000007",
+      "name": "新品氣泡果汁", "brand": "示範飲料", "gtin": "00000000000079", "unit": "ml",
+      "per_100_source": null
+    },
+    {
+      "kind": "product", "id": "00000000-0000-4000-8000-000000000008",
+      "name": "100% 柳橙汁", "brand": "示範飲料", "gtin": "00000000000086", "unit": "ml", "serving_size": "250",
+      "per_100": {"energy_kcal": "44", "protein_g": "0.6", "fat_g": "0", "saturated_fat_g": "0", "trans_fat_g": "0", "carbohydrate_g": "10.6", "sugar_g": "8.8", "sodium_mg": "4"},
+      "per_100_source": "derived_from_serving", "aliases": ["柳橙汁"]
+    },
+    {
+      "kind": "food", "id": "00000000-0000-4000-9000-000000000001",
+      "name": "白飯", "category": "穀物類", "unit": "g",
+      "per_100": {"energy_kcal": "183", "protein_g": "3.1", "fat_g": "0.3", "saturated_fat_g": "0.1", "trans_fat_g": "0", "carbohydrate_g": "41", "sugar_g": "0", "sodium_mg": "2"},
+      "per_100_source": "fda_tw", "aliases": ["白米飯", "飯"]
+    },
+    {
+      "kind": "food", "id": "00000000-0000-4000-9000-000000000002",
+      "name": "糙米飯", "category": "穀物類", "unit": "g",
+      "per_100": {"energy_kcal": "176", "protein_g": "3.8", "fat_g": "1.2", "saturated_fat_g": "0.3", "trans_fat_g": null, "carbohydrate_g": "37.2", "sugar_g": "0.4", "sodium_mg": "3"},
+      "per_100_source": "fda_tw", "aliases": ["糙米"]
+    },
+    {
+      "kind": "food", "id": "00000000-0000-4000-9000-000000000003",
+      "name": "香蕉", "category": "水果類", "unit": "g",
+      "per_100": {"energy_kcal": "85", "protein_g": "1.5", "fat_g": "0.1", "saturated_fat_g": null, "trans_fat_g": null, "carbohydrate_g": "22.1", "sugar_g": "15.6", "sodium_mg": "1"},
+      "per_100_source": "fda_tw", "aliases": ["芎蕉"]
+    },
+    {
+      "kind": "food", "id": "00000000-0000-4000-9000-000000000004",
+      "name": "蘋果", "category": "水果類", "unit": "g",
+      "per_100": {"energy_kcal": "48", "protein_g": "0.2", "fat_g": "0.1", "saturated_fat_g": null, "trans_fat_g": null, "carbohydrate_g": "13.4", "sugar_g": "10.9", "sodium_mg": "1"},
+      "per_100_source": "fda_tw"
+    },
+    {
+      "kind": "food", "id": "00000000-0000-4000-9000-000000000005",
+      "name": "雞胸肉", "category": "肉類", "unit": "g",
+      "per_100": {"energy_kcal": "104", "protein_g": "22.4", "fat_g": "0.9", "saturated_fat_g": "0.3", "trans_fat_g": "0", "carbohydrate_g": "0", "sugar_g": "0", "sodium_mg": "45"},
+      "per_100_source": "fda_tw", "aliases": ["雞胸", "清雞胸"]
+    },
+    {
+      "kind": "food", "id": "00000000-0000-4000-9000-000000000006",
+      "name": "雞蛋", "category": "蛋類", "unit": "g",
+      "per_100": {"energy_kcal": "134", "protein_g": "12.5", "fat_g": "8.8", "saturated_fat_g": "2.8", "trans_fat_g": "0", "carbohydrate_g": "1.8", "sugar_g": null, "sodium_mg": "135"},
+      "per_100_source": "fda_tw", "aliases": ["蛋", "全蛋"]
+    },
+    {
+      "kind": "food", "id": "00000000-0000-4000-9000-000000000007",
+      "name": "板豆腐", "category": "豆類", "unit": "g",
+      "per_100": {"energy_kcal": "88", "protein_g": "8.5", "fat_g": "3.4", "saturated_fat_g": "0.6", "trans_fat_g": "0", "carbohydrate_g": "6", "sugar_g": "0.5", "sodium_mg": "2"},
+      "per_100_source": "fda_tw", "aliases": ["豆腐"]
+    },
+    {
+      "kind": "food", "id": "00000000-0000-4000-9000-000000000008",
+      "name": "甘藍", "category": "蔬菜類", "unit": "g",
+      "per_100": {"energy_kcal": "23", "protein_g": "1.3", "fat_g": "0.1", "saturated_fat_g": null, "trans_fat_g": null, "carbohydrate_g": "4.8", "sugar_g": "2.8", "sodium_mg": "10"},
+      "per_100_source": "fda_tw", "aliases": ["高麗菜", "捲心菜"]
+    },
+    {
+      "kind": "food", "id": "00000000-0000-4000-9000-000000000009",
+      "name": "甘藷", "category": "澱粉類", "unit": "g",
+      "per_100": {"energy_kcal": "121", "protein_g": "1.3", "fat_g": "0.2", "saturated_fat_g": "0.1", "trans_fat_g": null, "carbohydrate_g": "28.8", "sugar_g": "8.6", "sodium_mg": "25"},
+      "per_100_source": "fda_tw", "aliases": ["地瓜", "番薯"]
+    },
+    {
+      "kind": "food", "id": "00000000-0000-4000-9000-000000000010",
+      "name": "鮭魚", "category": "魚貝類", "unit": "g",
+      "per_100": {"energy_kcal": "209", "protein_g": "19.9", "fat_g": "13.9", "saturated_fat_g": "3.3", "trans_fat_g": "0.1", "carbohydrate_g": "0", "sugar_g": null, "sodium_mg": "48"},
+      "per_100_source": "fda_tw", "aliases": ["三文魚"]
+    },
+    {
+      "kind": "food", "id": "00000000-0000-4000-9000-000000000011",
+      "name": "全脂鮮乳", "category": "乳品類", "unit": "g",
+      "per_100": {"energy_kcal": "63", "protein_g": "3.1", "fat_g": "3.6", "saturated_fat_g": "2.4", "trans_fat_g": "0.1", "carbohydrate_g": "4.8", "sugar_g": "4.8", "sodium_mg": "40"},
+      "per_100_source": "fda_tw", "aliases": ["牛奶", "鮮奶"]
+    },
+    {
+      "kind": "food", "id": "00000000-0000-4000-9000-000000000012",
+      "name": "花生", "category": "堅果及種子類", "unit": "g",
+      "per_100": {"energy_kcal": "570", "protein_g": "25.5", "fat_g": "47.4", "saturated_fat_g": "8.4", "trans_fat_g": null, "carbohydrate_g": "20.2", "sugar_g": "3.5", "sodium_mg": "6"},
+      "per_100_source": "fda_tw", "aliases": ["土豆", "落花生"]
+    }
+  ]
+}
