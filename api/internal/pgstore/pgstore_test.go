@@ -27,6 +27,17 @@ import (
 // 測試結束後刪除。沒有設定時略過（CI 以 pgvector/pgvector 服務容器提供）。
 func openTestDB(t *testing.T) *pgstore.DB {
 	t.Helper()
+	db, err := pgstore.Open(context.Background(), createTestDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	return db
+}
+
+// createTestDatabase 建立暫時的資料庫並套用所有 migration，回傳連線字串；測試結束後刪除。
+func createTestDatabase(t *testing.T) string {
+	t.Helper()
 	base := os.Getenv("TEST_DATABASE_URL")
 	if base == "" {
 		t.Skip("未設定 TEST_DATABASE_URL，略過資料庫整合測試")
@@ -59,13 +70,7 @@ func openTestDB(t *testing.T) *pgstore.DB {
 	}
 	applyMigrations(t, conn)
 	_ = conn.Close(ctx)
-
-	db, err := pgstore.Open(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(db.Close)
-	return db
+	return u.String()
 }
 
 // applyMigrations 依序套用 db/migrations 的 up 檔。本機的 PostgreSQL 沒有 pgvector 時略過
