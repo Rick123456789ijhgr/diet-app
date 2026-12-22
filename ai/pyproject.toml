@@ -74,6 +74,7 @@ extend-immutable-calls = [
 [tool.mypy]
 python_version = "3.11"
 files = [
+  "src/dietai/domain",
   "src/dietai/preprocess",
   "src/dietai/synthetic",
   "src/dietai/evaluation",

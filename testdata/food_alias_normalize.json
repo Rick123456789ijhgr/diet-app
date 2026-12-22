@@ -1,0 +1,24 @@
+{
+  "description": "品名別名正規化：NFKC → ASCII 英文轉小寫 → 刪除空白（Unicode Zs 與 \\t \\n \\v \\f \\r U+0085 U+2028 U+2029）。不做簡繁轉換、不刪標點。",
+  "cases": [
+    {"input": "", "want": ""},
+    {"input": "白飯", "want": "白飯"},
+    {"input": " 白 米 飯 ", "want": "白米飯"},
+    {"input": "茶\u3000飲", "want": "茶飲"},
+    {"input": "高麗菜\t\n", "want": "高麗菜"},
+    {"input": "a\u00a0b", "want": "ab"},
+    {"input": "\u2028x\u2029", "want": "x"},
+    {"input": "x\u0085y", "want": "xy"},
+    {"input": "Coca Cola", "want": "cocacola"},
+    {"input": "ＣＯＣＡ\u3000可樂", "want": "coca可樂"},
+    {"input": "１００％柳橙汁", "want": "100%柳橙汁"},
+    {"input": "雞胸肉（去皮）", "want": "雞胸肉(去皮)"},
+    {"input": "Tuna 罐頭", "want": "tuna罐頭"},
+    {"input": "ÄBC", "want": "Äbc"},
+    {"input": "ﾐﾙｸ", "want": "ミルク"},
+    {"input": "500㎖", "want": "500ml"},
+    {"input": "a\u200bb", "want": "a\u200bb"},
+    {"input": "台灣臺灣", "want": "台灣臺灣"},
+    {"input": "鮪魚、玉米", "want": "鮪魚、玉米"}
+  ]
+}
