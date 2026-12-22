@@ -1,6 +1,6 @@
-// Package pgstore 是 auth.Store 與 coldstart.Store 的 PostgreSQL 實作（pgx）。
+// Package pgstore 是 auth.Store、coldstart.Store、product.Repository 與 product.ItemRepository 的 PostgreSQL 實作（pgx）。
 //
-// 資料表見 db/migrations/000002_coldstart.up.sql；Go 是資料庫唯一的寫入者（根目錄 CLAUDE.md 規則 2）。
+// 資料表見 db/migrations/000002_coldstart.up.sql、000003_food_catalog.up.sql；Go 是資料庫唯一的寫入者（根目錄 CLAUDE.md 規則 2）。
 package pgstore
 
 import (

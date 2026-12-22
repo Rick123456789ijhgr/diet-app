@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
 )
 
-// MemoryItems 是記憶體中的 ItemRepository，供 diary、nutrition、profile 等領域在 Phase 2 之前開發與測試。
-// 唯讀；建立後不可修改。
+// MemoryItems 是記憶體中的 ItemRepository，供開發與單元測試使用（不連資料庫）。
 type MemoryItems struct {
+	mu    sync.RWMutex
 	items map[ItemRef]Item
 }
 
@@ -30,12 +31,31 @@ func NewMemoryItems(items ...Item) (*MemoryItems, error) {
 }
 
 func (m *MemoryItems) Item(_ context.Context, ref ItemRef) (Item, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	it, ok := m.items[ref]
 	if !ok {
 		return Item{}, ErrNotFound
 	}
 	it.Aliases = append([]string(nil), it.Aliases...)
 	return it, nil
+}
+
+func (m *MemoryItems) AddAlias(_ context.Context, ref ItemRef, alias, normalized, _ string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	it, ok := m.items[ref]
+	if !ok {
+		return ErrNotFound
+	}
+	for _, existing := range it.Aliases {
+		if NormalizeAlias(existing) == normalized {
+			return ErrAliasExists
+		}
+	}
+	it.Aliases = append(append([]string(nil), it.Aliases...), alias)
+	m.items[ref] = it
+	return nil
 }
 
 // catalogFile 是 Python InMemoryCatalog 的 JSON 格式（ai/src/dietai/adapters/db/sample_catalog.json）：

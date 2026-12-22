@@ -78,6 +78,7 @@ func TestFoodCatalogViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer rows.Close()
 	got := map[string]row{}
 	for rows.Next() {
 		var r row
@@ -115,11 +116,20 @@ func TestFoodCatalogViews(t *testing.T) {
 	}
 
 	var aliases []string
-	arows, _ := conn.Query(ctx, `SELECT item_kind || ':' || alias FROM ai_food_aliases_v1 ORDER BY 1`)
+	arows, err := conn.Query(ctx, `SELECT item_kind || ':' || alias FROM ai_food_aliases_v1 ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer arows.Close()
 	for arows.Next() {
 		var a string
-		_ = arows.Scan(&a)
+		if err := arows.Scan(&a); err != nil {
+			t.Fatal(err)
+		}
 		aliases = append(aliases, a)
+	}
+	if err := arows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if len(aliases) != 2 || aliases[0] != "food:白米飯" || aliases[1] != "product:優酪乳" {
 		t.Errorf("別名 = %v（被取代的食物的別名不列出）", aliases)
@@ -128,6 +138,7 @@ func TestFoodCatalogViews(t *testing.T) {
 	// 限制：別名須恰好指到一個品項；同一品項的正規化別名不重複
 	for _, sql := range []string{
 		`INSERT INTO food_aliases (alias, normalized, source) VALUES ('x', 'x', 'manual')`,
+		`INSERT INTO food_aliases (product_id, food_id, alias, normalized, source) VALUES ('` + label + `', '` + food + `', 'x', 'x', 'manual')`,
 		`INSERT INTO food_aliases (food_id, alias, normalized, source) VALUES ('` + food + `', '白 米 飯', '白米飯', 'manual')`,
 		`INSERT INTO foods (source, source_code, source_version, name, energy_kcal) VALUES ('fda_tw', 'A0100101', 'v3', '白飯', 1)`,
 		`INSERT INTO foods (source, source_code, source_version, name, energy_kcal) VALUES ('fda_tw', 'B1', 'v1', '負數', -1)`,
@@ -141,10 +152,14 @@ func TestFoodCatalogViews(t *testing.T) {
 	exec(`SET ROLE ai_reader`)
 	var n int
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM ai_food_items_v1`).Scan(&n); err != nil || n != 5 {
-		t.Errorf("ai_reader 讀 view：n=%d err=%v", n, err)
+		t.Errorf("ai_reader 讀 ai_food_items_v1：n=%d err=%v", n, err)
+	}
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM ai_food_aliases_v1`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("ai_reader 讀 ai_food_aliases_v1：n=%d err=%v", n, err)
 	}
 	for _, sql := range []string{
 		`SELECT 1 FROM products LIMIT 1`,
+		`SELECT 1 FROM nutrition_facts LIMIT 1`,
 		`SELECT 1 FROM users LIMIT 1`,
 		`SELECT 1 FROM foods LIMIT 1`,
 		`INSERT INTO food_aliases (food_id, alias, normalized, source) VALUES ('` + food + `', 'y', 'y', 'manual')`,

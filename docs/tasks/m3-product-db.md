@@ -1,6 +1,6 @@
 # 任務書：模組三「產品資料庫」實作
 
-> 狀態：Phase 1 完成（#149、#150）；第 10 節已決議（2026-12-22，全部依建議）；Phase 0 的 migration 已起草，待 Rick 審核（12.3、12.4 節）；**Phase 3（食藥署資料匯入）暫緩**，資料已找到、待確認採用（12.5 節）
+> 狀態：Phase 0（#152）、Phase 1（#149、#150）、Phase 2 已完成；第 10 節已決議（2026-12-22，全部依建議）；**Phase 3（食藥署資料匯入）暫緩**，資料已找到、待確認採用（12.5 節）；下一步為 Phase 4（Python 讀 view）
 > 對應：`docs/module-map.md` 模組三那行、ADR 0001（Go 唯一寫入者、Python 只讀 view）、`docs/tasks/workbench-react.md` 2.6 節（冷啟動資料表）
 > 使用方式：每次只交給 AI 工具一個 Phase；Phase 較大時拆成數個小 PR（依賴前一個的疊在它的分支上）。
 > **規劃書 6.1、9.2 不在 repo 中**：本任務書的資料表與冷啟動時一樣先依草稿設計；請提供這兩節，或確認「先依本草稿、差異之後以新的 migration 補上」。
@@ -348,6 +348,13 @@ migration 須由人主導（`db/CLAUDE.md`）：由 Hsu0930 指示 AI 起草 `00
 1. **熱量用哪一欄**：「熱量」與「修正熱量」在 1,286／2,213 個食物上不同（例如 114 與 109 kcal），兩者的計算方式須查資料庫說明後決定。
 2. **「樣品平均值」要不要匯入**：「資料類別」有「樣品基本資料」與「樣品平均值」兩種；後者 97 個，例如「芒果平均值(西洋種)」，是同類樣品的平均。
 3. **確認採用這份資料**（2026-10-05 版），以及原始檔不進 git（M3-D1）。
+
+### 12.6 Phase 2（2026-12-23）
+
+- 別名寫入 `AddAlias` 放在 `product.ItemService` 與 `product.ItemRepository`（與 `Item` 同一個介面，避免多餘的建構子參數）；`MemoryItems` 同步實作供單元測試。
+- 錯誤代碼採 `product.CodedError`（`ErrAliasExists`＝`ALIAS_EXISTS`、`ErrInvalidAlias`＝`INVALID_ALIAS`），可同時以 `errors.Is` 與 `errors.As` 處理。
+- `pgstore` 的 `DB.Items()` 實作 `ItemRepository`：產品的每 100 換算在 SQL 以 `NUMERIC` 計算（與 `ai_food_items_v1` 規則一致），別名查詢以 `COALESCE(product_id, food_id)` 命中 `food_aliases_item_idx`，並於整合測試中逐欄與兩個 `ai_*` view 比對。
+- 唯讀登入帳號由 `deploy/init-ai-reader.sh` 呼叫 `deploy/init-ai-reader.sql` 建立（接進 `deploy/docker-compose.yml` 的 `init-ai-reader` 服務與 `make db-up`）；`pgstore` 測試直接執行同一份 SQL 並實際以唯讀帳號連線驗證權限。
 
 ---
 
