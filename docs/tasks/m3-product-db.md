@@ -1,6 +1,6 @@
 # 任務書：模組三「產品資料庫」實作
 
-> 狀態：**草稿，待 Rick 審核第 3 節（Phase 0）與第 10 節待決定事項**；尚未開工
+> 狀態：Phase 1 完成（#149、#150）；第 10 節已決議（2026-12-22，全部依建議）；Phase 0 的 migration 待撰寫；**Phase 3（食藥署資料匯入）暫緩**，待資料版本與來源確定（第 12.2 節）
 > 對應：`docs/module-map.md` 模組三那行、ADR 0001（Go 唯一寫入者、Python 只讀 view）、`docs/tasks/workbench-react.md` 2.6 節（冷啟動資料表）
 > 使用方式：每次只交給 AI 工具一個 Phase；Phase 較大時拆成數個小 PR（依賴前一個的疊在它的分支上）。
 > **規劃書 6.1、9.2 不在 repo 中**：本任務書的資料表與冷啟動時一樣先依草稿設計；請提供這兩節，或確認「先依本草稿、差異之後以新的 migration 補上」。
@@ -199,7 +199,7 @@ GRANT SELECT ON ai_food_items_v1, ai_food_aliases_v1 TO ai_reader;
 
 ---
 
-## 6. Phase 3：食藥署資料匯入（Go，必做）
+## 6. Phase 3：食藥署資料匯入（Go，必做；暫緩，見第 12.2 節）
 
 **檔案：** `api/cmd/fdaimport/`（只負責解析參數與組裝）、`api/internal/product/fda/`（解析，純函式）。
 
@@ -251,7 +251,9 @@ go run ./cmd/fdaimport --file <下載的檔案> --version <資料版本>
 
 ---
 
-## 10. 待決定事項（附建議；請 Rick 逐項回覆「同意」或要改的地方）
+## 10. 待決定事項（2026-12-22 已決議：全部依「建議」欄，Hsu0930）
+
+「其他選項」欄保留作為紀錄，不採用。M3-D1 只決定了處理方式；採用哪一版資料、從哪裡下載尚未確定（第 12.2 節）。
 
 | # | 問題 | 建議 | 其他選項 |
 | --- | --- | --- | --- |
@@ -278,6 +280,32 @@ go run ./cmd/fdaimport --file <下載的檔案> --version <資料版本>
 ## 12. 開工後的決議紀錄
 
 開工後遇到的衝突或未定義處，依 Phase 記在本節之下（比照模組二任務書第 10 節）。
+
+### 12.1 Phase 1（2026-12-22，Hsu0930 同意；#149、#150）
+
+- 拆成兩個 PR：Python 的資料契約與假實作（#149）→ Go 的品項查詢與假實作（#150，疊在 #149 上）。
+- Go 新增獨立的 `ItemRepository` 介面與 `ItemService`，沒有加到既有的 `product.Repository`：加進去的話 `pgstore` 必須立刻實作，但 `foods` 資料表要到 Phase 2 才有。Phase 2 由 `pgstore` 實作 `ItemRepository`。
+- Go 的缺值以空字串表示（沿用 `Product.NetContent` 的慣例），Python 以 `None` 表示。
+- 別名正規化（M3-D6）的細節：只把 A–Z 轉小寫；刪除的空白明列為 Unicode Zs 加上 `\t \n \v \f \r` U+0085 U+2028 U+2029。不用各語言內建的「空白」與「小寫」，因為 Python 與 Go 的定義不同。
+- 跨服務共用的測試向量放在根目錄 `testdata/`（不放 `db/`，因為該資料夾只能由人修改）。
+- 示範資料只有一份（`ai/src/dietai/adapters/db/sample_catalog.json`，20 筆虛構資料）；Go 的 `LoadMemoryItems` 讀同一份，測試確認兩邊驗證規則一致。
+
+### 12.2 暫緩事項（2026-12-22，Hsu0930）
+
+- **電子發票**：模組二 Phase 3 與本任務書第 9 節的「發票品項對應產品」、「價格」維持暫停。
+- **食藥署資料**：採用哪一版、從哪裡下載尚未確定，Phase 3 暫緩。確定後把版本、下載網址、授權條款寫進本節，再開工。
+- Phase 0 的 migration 是否先建不含 `foods` 的部分，見 12.3 節（待決定）。
+
+### 12.3 Phase 0 的 migration 怎麼建（待決定）
+
+食藥署資料未確定，但 `foods` 的欄位（編號、版本、品名、分類、八項營養素）與採用哪一版無關；各版欄位名稱的差異由匯入指令處理。
+
+| 做法 | 內容 | 之後 |
+| --- | --- | --- |
+| **A（建議）** 照第 3 節完整建立 | `000003` 一次建立 `foods`、`food_aliases`、兩個 view、`ai_reader`；`foods` 先是空的 | Phase 2、4 可馬上做，Python 讀到的是冷啟動的真實產品；資料確定後只做 Phase 3 |
+| B 先不建 `foods` | `000003` 只建別名（只能指到產品）、view（只有產品）、`ai_reader`；`000004` 再加 `foods` 並改 view | 兩支 migration，第二支要改 `food_aliases` 的限制與 view |
+
+migration 須由人主導（`db/CLAUDE.md`）：由 Rick 撰寫，或由 Hsu0930 指示 AI 起草、Rick 審核後合併（比照第二輪審查的 B3、C5）。
 
 ---
 
