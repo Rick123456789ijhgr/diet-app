@@ -1,6 +1,6 @@
 # 任務書：模組三「產品資料庫」實作
 
-> 狀態：Phase 0（#152）、Phase 1（#149、#150）、Phase 2（#153）、Phase 4（#154）、Phase 5（規格 #155＋實作）已完成；第 10 節已決議（2026-12-22，全部依建議）；**剩 Phase 3（食藥署資料匯入，暫緩中）**，資料已找到、待確認採用（12.5 節）
+> 狀態：Phase 0（#152）、Phase 1（#149、#150）、Phase 2（#153）、Phase 3（食藥署資料匯入）、Phase 4（#154）、Phase 5（#155、#156）全部完成；第 10 節與 12.5 節已決議
 > 對應：`docs/module-map.md` 模組三那行、ADR 0001（Go 唯一寫入者、Python 只讀 view）、`docs/tasks/workbench-react.md` 2.6 節（冷啟動資料表）
 > 使用方式：每次只交給 AI 工具一個 Phase；Phase 較大時拆成數個小 PR（依賴前一個的疊在它的分支上）。
 > **規劃書 6.1、9.2 不在 repo 中**：本任務書的資料表與冷啟動時一樣先依草稿設計；請提供這兩節，或確認「先依本草稿、差異之後以新的 migration 補上」。
@@ -199,7 +199,7 @@ GRANT SELECT ON ai_food_items_v1, ai_food_aliases_v1 TO ai_reader;
 
 ---
 
-## 6. Phase 3：食藥署資料匯入（Go，必做；暫緩，見第 12.2 節）
+## 6. Phase 3：食藥署資料匯入（Go，必做）
 
 **檔案：** `api/cmd/fdaimport/`（只負責解析參數與組裝）、`api/internal/product/fda/`（解析，純函式）。
 
@@ -293,7 +293,7 @@ go run ./cmd/fdaimport --file <下載的檔案> --version <資料版本>
 ### 12.2 暫緩事項（2026-12-22，Hsu0930）
 
 - **電子發票**：模組二 Phase 3 與本任務書第 9 節的「發票品項對應產品」、「價格」維持暫停。
-- **食藥署資料**：Phase 3 暫緩，等確認採用 12.5 節找到的資料，以及該節列出的匯入問題決定後再開工。
+- **食藥署資料**：已於 2026-12-24 決議並完成 Phase 3（見 12.5、12.9 節）。
 
 ### 12.3 Phase 0 的 migration 怎麼建（2026-12-22，Hsu0930：採 A，由 AI 起草、Rick 審核）
 
@@ -343,11 +343,11 @@ migration 須由人主導（`db/CLAUDE.md`）：由 Hsu0930 指示 AI 起草 `00
 - **缺值只有一種寫法：空白**（數值前後有空格，要先去除）。沒有「未檢出」等寫法，M3-D3 的處理很單純：空白存 `NULL`。
 - 有俗名的食物 1,323 個（以「,」分隔），有英文名稱的 1,772 個，有廢棄率的 1,058 個。
 
-**Phase 3 開工前需要人決定：**
+**Phase 3 開工前決議（2026-12-24，Hsu0930）：**
 
-1. **熱量用哪一欄**：「熱量」與「修正熱量」在 1,286／2,213 個食物上不同（例如 114 與 109 kcal），兩者的計算方式須查資料庫說明後決定。
-2. **「樣品平均值」要不要匯入**：「資料類別」有「樣品基本資料」與「樣品平均值」兩種；後者 97 個，例如「芒果平均值(西洋種)」，是同類樣品的平均。
-3. **確認採用這份資料**（2026-10-05 版），以及原始檔不進 git（M3-D1）。
+1. **熱量欄位**：採用 **「修正熱量」**（扣除膳食纖維後以較低係數計算，更貼近人體實際吸收）。
+2. **「樣品平均值」**：**一起匯入**（與「樣品基本資料」一併納入 `foods`，作為照片無法分辨細分品種時的通用代表）。
+3. **資料來源**：確認採用食藥署 8543 資料集（參考版 2026-10-05），原始檔不進 git（M3-D1）。
 
 ### 12.6 Phase 2（2026-12-23）
 
@@ -362,11 +362,18 @@ migration 須由人主導（`db/CLAUDE.md`）：由 Hsu0930 指示 AI 起草 `00
 - `PostgresCatalog`（`ai/src/dietai/adapters/db/catalog.py`）連線一律設為 `read_only = True` 與 `REPEATABLE READ`，確保品項與別名讀自同一快照；SQL `NUMERIC` 除法尾端多餘的 `0` 經 `clean_decimal` 整理（不產生科學記號，遇到 `float`／`NaN`／`Infinity` 拒絕）。
 - CI 的 `ai` job 新增 `pgvector/pgvector:pg16` 服務容器與 `TEST_DATABASE_URL`（並在 `db/**`、`deploy/init-ai-reader.sql` 變更時觸發），整合測試將 `InMemoryCatalog.sample()` 的 20 筆資料（含每份原始值與被取代的舊資料）寫入真實資料表後，以 `deploy/init-ai-reader.sql` 建立的唯讀帳號驗證與 `InMemoryCatalog` 結果一致。
 
-### 12.8 Phase 5（2026-12-23；規格 #155）
+### 12.8 Phase 5（2026-12-23；規格 #155、實作 #156）
 
 - 規格獨立為 PR #155（`proto/dietai/v1/workbench.proto` 新增 `WorkbenchService.GetCatalogItem`，`openapi/workbench.yaml` 新增 4 條須登入的 `/workbench/v1/catalog/*` 路由），數值一律以十進位字串傳遞、缺值省略。
 - Python 端由 `catalog_from_env` 依 `DATABASE_URL` 建立 `PostgresCatalog`（未設定或無 `psycopg` 時不阻擋服務啟動，只有 `GetCatalogItem` 回 `DB_UNAVAILABLE`）；`workbench/scripts/dev.mjs` 只把唯讀帳號 `AI_DB_USER` 推導給 Python，不回退到寫入帳號 `POSTGRES_USER`。
 - Go 端 `product.ItemService.Search`／`pgstore` 依品名、品牌、分類、條碼與正規化別名搜尋（逃脫 LIKE 萬用字元），`workbench` 轉接 4 條路由與 Python 對照；前端於「模組三 → 食物清單」（`/m3/catalog`）提供搜尋、詳情、新增別名與 Go／Python 並排比對。
+
+### 12.9 Phase 3（2026-12-24）
+
+- `api/internal/product/fda/` 提供純解析 `Parse(io.Reader)` 與檔案入口 `ParseFile`（支援 `.csv` 與食藥署下載的 `.zip`，並計算原始檔 SHA-256）；資料來源、授權、欄位與非數值寫法規則記錄於 `fda/doc.go`。
+- 依 12.5 節決議採「修正熱量」、保留「樣品平均值」；「反式脂肪」由 `mg` 以純字串十進位換算成 `g`（`÷ 1000`，不經 `float64`、不捨入）；明確缺值存 `NULL`、「未檢出／微量」存 `0`、未列寫法記錄 `Warning` 並存 `NULL`。
+- `pgstore.DB.ImportFDAFoods` 以單一交易寫入 `foods` 與 `food_aliases`（`source = 'fda_common_name'`）：同版重跑冪等略過、新版先將舊列填 `superseded_at` 再把舊列別名（含 `manual` 別名與 `created_by`）複製到新列、拒絕重複匯入已被取代的舊版，並於 CI 的 Postgres 16 驗證。
+- `api/cmd/fdaimport` 提供 `--file`、`--version` 與 `--dry-run`，輸出檔案 SHA-256 與匯入摘要。
 
 ---
 
