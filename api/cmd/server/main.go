@@ -68,6 +68,7 @@ func run(logger *slog.Logger) error {
 	if db, objects := openStorage(logger); db != nil {
 		defer db.Close()
 		opts.Auth = auth.NewService(db)
+		opts.Catalog = product.NewItemService(db.Items())
 		appOpts.Barcode = barcode.NewService(product.NewService(db.Products()))
 		if objects != nil {
 			opts.Coldstart = coldstart.NewService(db, objects, workbench.NewPreprocessor(ai, ai), logger)

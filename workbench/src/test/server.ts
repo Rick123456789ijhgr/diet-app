@@ -4,6 +4,7 @@ import { setupServer } from 'msw/node'
 
 import type { ConfigClass, ConfigSchemas, ImageRef, QualityResult } from '@/api/client'
 
+import { catalogHandlers } from './catalog'
 import { coldstartHandlers } from './coldstart'
 
 export const qualitySchema: ConfigClass = {
@@ -866,6 +867,7 @@ export function labelReadResponse(located = true) {
 }
 
 export const handlers = [
+  ...catalogHandlers,
   ...coldstartHandlers,
   http.post('*/workbench/v1/dev/sweeps', async ({ request }) => {
     const body = (await json(request)) as { target: string; params: Record<string, unknown> }

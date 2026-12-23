@@ -107,7 +107,10 @@ func TestItemServiceNotFound(t *testing.T) {
 
 type badRepo struct{ it Item }
 
-func (b badRepo) Item(context.Context, ItemRef) (Item, error)                     { return b.it, nil }
+func (b badRepo) Item(context.Context, ItemRef) (Item, error) { return b.it, nil }
+func (b badRepo) Search(context.Context, SearchFilter, string) (SearchResult, error) {
+	return SearchResult{Items: []Item{b.it}, Total: 1}, nil
+}
 func (b badRepo) AddAlias(context.Context, ItemRef, string, string, string) error { return nil }
 
 func TestItemServiceRejectsBadData(t *testing.T) {
@@ -221,6 +224,41 @@ func TestItemServiceAddAlias(t *testing.T) {
 	// 建立者 ID 格式不對
 	if err := svc.AddAlias(ctx, food.Ref, "新別名", "not-a-uuid"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("建立者 ID 不合法應回傳錯誤，得到 %v", err)
+	}
+}
+
+func TestItemServiceSearch(t *testing.T) {
+	f, err := os.Open(filepath.Join("..", "..", "..", "ai", "src", "dietai", "adapters", "db", "sample_catalog.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	repo, err := LoadMemoryItems(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewItemService(repo)
+	ctx := context.Background()
+
+	// 全部與 limit / total
+	all, err := svc.Search(ctx, SearchFilter{Limit: 5})
+	if err != nil || all.Total != 20 || len(all.Items) != 5 {
+		t.Fatalf("Search 全部：total=%d len=%d err=%v", all.Total, len(all.Items), err)
+	}
+	// 只看產品
+	prods, err := svc.Search(ctx, SearchFilter{Kind: KindProduct})
+	if err != nil || prods.Total != 8 || len(prods.Items) != 8 {
+		t.Errorf("Search 產品：total=%d len=%d err=%v", prods.Total, len(prods.Items), err)
+	}
+	// 以正規化別名搜尋（全形大小寫＋空白）
+	tuna, err := svc.Search(ctx, SearchFilter{Query: "ｔｕｎａ　罐頭"})
+	if err != nil || tuna.Total != 1 || tuna.Items[0].Name != "水煮鮪魚罐頭" {
+		t.Errorf("Search 別名：%+v err=%v", tuna, err)
+	}
+	// 不合法的種類
+	var coded *CodedError
+	if _, err := svc.Search(ctx, SearchFilter{Kind: "dish"}); !errors.As(err, &coded) || coded.Code != "INVALID_PARAMS" {
+		t.Errorf("不合法種類應回 INVALID_PARAMS，得到 %v", err)
 	}
 }
 

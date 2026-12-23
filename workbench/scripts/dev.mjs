@@ -14,7 +14,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { lockfileState, storageEnvFrom } from './devEnv.mjs'
+import { aiStorageEnvFrom, lockfileState, storageEnvFrom } from './devEnv.mjs'
 
 // 專案根目錄（本檔在 workbench/scripts/ 下，往上兩層）；不依賴從哪個目錄執行
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -28,9 +28,7 @@ const venvPython = path.join(root, 'ai', '.venv', isWin ? 'Scripts/python.exe' :
 const vite = path.join(root, 'workbench', 'node_modules', 'vite', 'bin', 'vite.js')
 const devMode = process.argv.includes('--dev')
 
-// 冷啟動上傳需要的資料庫與 MinIO 設定：已設定環境變數時沿用；否則由根目錄 .env（make db-up 用的那份）
-// 推導本機位址。兩者都沒有時，Go 照常啟動，冷啟動頁會提示「未連線資料庫」。
-function storageEnv() {
+function readDotenv() {
   const file = path.join(root, '.env')
   const dotenv = {}
   if (existsSync(file)) {
@@ -40,8 +38,18 @@ function storageEnv() {
       if (m) dotenv[m[1]] = m[2]
     }
   }
-  // 環境變數優先於 .env
-  return storageEnvFrom((k) => process.env[k] ?? dotenv[k])
+  return (k) => process.env[k] ?? dotenv[k]
+}
+
+// 冷啟動上傳需要的資料庫與 MinIO 設定：已設定環境變數時沿用；否則由根目錄 .env（make db-up 用的那份）
+// 推導本機位址。兩者都沒有時，Go 照常啟動，冷啟動頁會提示「未連線資料庫」。
+function storageEnv() {
+  return storageEnvFrom(readDotenv())
+}
+
+// Python 唯讀資料庫設定：只用 AI_DATABASE_URL 或 AI_DB_USER（規則 2），未設定時 Python 照常啟動。
+function aiStorageEnv() {
+  return aiStorageEnvFrom(readDotenv())
 }
 // 使用者要開的網址：--dev 時是 Vite（由它代理到 Go），否則直接是 Go
 const webUrl = `http://localhost:${devMode ? webPort : apiPort}`
@@ -72,14 +80,14 @@ function ensurePython() {
     log('首次執行：建立 ai/.venv')
     runOrFail(isWin ? 'python' : 'python3', ['-m', 'venv', '.venv'], aiDir, '建立虛擬環境')
   }
-  const probe = spawnSync(venvPython, ['-c', 'import grpc, cv2, dietai.server'], {
+  const probe = spawnSync(venvPython, ['-c', 'import grpc, cv2, psycopg, dietai.server'], {
     stdio: 'ignore',
   })
   if (probe.status !== 0) {
     log('安裝 Python 套件，約需數分鐘')
     runOrFail(
       venvPython,
-      ['-m', 'pip', 'install', '-e', '.[dev,vision,grpc]'],
+      ['-m', 'pip', 'install', '-e', '.[dev,vision,grpc,db]'],
       aiDir,
       '安裝 Python 套件',
     )
@@ -160,6 +168,7 @@ const procs = [
       // 輸出不緩衝才能即時看到日誌；強制 UTF-8，Windows 主控台輸出中文時才不會因編碼出錯
       PYTHONUNBUFFERED: '1',
       PYTHONIOENCODING: 'utf-8',
+      ...aiStorageEnv(),
     },
   },
   {

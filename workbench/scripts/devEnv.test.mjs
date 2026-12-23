@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { lockfileState, storageEnvFrom } from './devEnv.mjs'
+import { aiStorageEnvFrom, lockfileState, storageEnvFrom } from './devEnv.mjs'
 
 const from = (values) => (k) => values[k]
 
@@ -26,6 +26,25 @@ describe('啟動腳本的資料庫設定', () => {
   it('已設定 DATABASE_URL 時原樣沿用', () => {
     const env = storageEnvFrom(from({ DATABASE_URL: 'postgres://x', PGPORT: '1' }))
     expect(env).toEqual({ DATABASE_URL: 'postgres://x' })
+  })
+
+  it('Python 唯讀連線只用 AI_DB_USER，絕不回退到 POSTGRES_USER', () => {
+    expect(aiStorageEnvFrom(from({ POSTGRES_USER: 'diet', POSTGRES_DB: 'diet' }))).toEqual({})
+    expect(
+      aiStorageEnvFrom(
+        from({
+          AI_DB_USER: 'diet_ai_readonly',
+          AI_DB_PASSWORD: 'p@w',
+          POSTGRES_DB: 'diet',
+          PGPORT: '5433',
+        }),
+      ),
+    ).toEqual({
+      DATABASE_URL: 'postgres://diet_ai_readonly:p%40w@localhost:5433/diet?sslmode=disable',
+    })
+    expect(aiStorageEnvFrom(from({ AI_DATABASE_URL: 'postgres://ro' }))).toEqual({
+      DATABASE_URL: 'postgres://ro',
+    })
   })
 })
 

@@ -285,6 +285,73 @@ func TestItemRepositoryAddAlias(t *testing.T) {
 	}
 }
 
+// TestItemRepositorySearch 驗證依品名、品牌、條碼、正規化別名、萬用字元跳脫與種類篩選搜尋。
+func TestItemRepositorySearch(t *testing.T) {
+	ctx := context.Background()
+	dsn := createTestDatabase(t)
+	db, err := pgstore.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+
+	insertID := func(sql string, args ...any) string {
+		t.Helper()
+		var v string
+		if err := conn.QueryRow(ctx, sql+" RETURNING id::text", args...).Scan(&v); err != nil {
+			t.Fatalf("%s：%v", sql, err)
+		}
+		return v
+	}
+
+	user := insertID(`INSERT INTO users (username, password_hash, display_name) VALUES ('tester', 'x', '測試')`)
+	juice := insertID(`INSERT INTO products (gtin, barcode, name, brand, content_unit, source, created_by)
+		VALUES ('00036000291452', '036000291452', '100% 柳橙汁', '鮮果牌', 'ml', 'coldstart', $1)`, user)
+	milk := insertID(`INSERT INTO products (gtin, barcode, name, brand, content_unit, source, created_by)
+		VALUES ('00000000000024', '00000000000024', '原味優酪乳', '示範牌', 'ml', 'coldstart', $1)`, user)
+	rice := insertID(`INSERT INTO foods (source, source_code, source_version, name, category, energy_kcal)
+		VALUES ('fda_tw', 'A0100101', '2026-10-05', '白飯', '穀物類', 183)`)
+	_ = insertID(`INSERT INTO foods (source, source_code, source_version, name, energy_kcal, superseded_at)
+		VALUES ('fda_tw', 'A0100101', '2026-07-01', '舊版白飯', 180, now())`)
+
+	svc := product.NewItemService(db.Items())
+	if err := svc.AddAlias(ctx, product.ItemRef{Kind: product.KindProduct, ID: milk}, "AB 優酪乳", user); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AddAlias(ctx, product.ItemRef{Kind: product.KindFood, ID: rice}, "白米飯", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// 全部＋limit：共 3 筆有效品項（不含舊版白飯）
+	all, err := svc.Search(ctx, product.SearchFilter{Limit: 2})
+	if err != nil || all.Total != 3 || len(all.Items) != 2 {
+		t.Fatalf("Search 全部：total=%d len=%d err=%v", all.Total, len(all.Items), err)
+	}
+	// 種類篩選
+	onlyFood, err := svc.Search(ctx, product.SearchFilter{Kind: product.KindFood})
+	if err != nil || onlyFood.Total != 1 || onlyFood.Items[0].Ref.ID != rice {
+		t.Errorf("Search food：%+v err=%v", onlyFood, err)
+	}
+	// 正規化別名（全形小寫＋空白）
+	byAlias, err := svc.Search(ctx, product.SearchFilter{Query: "ａｂ　優酪乳"})
+	if err != nil || byAlias.Total != 1 || byAlias.Items[0].Ref.ID != milk {
+		t.Errorf("Search 別名：%+v err=%v", byAlias, err)
+	}
+	// 原樣條碼（12 碼）與字面上的 %
+	for _, q := range []string{"036000291452", "100%", "鮮果牌"} {
+		res, err := svc.Search(ctx, product.SearchFilter{Query: q})
+		if err != nil || res.Total != 1 || res.Items[0].Ref.ID != juice {
+			t.Errorf("Search %q：%+v err=%v", q, res, err)
+		}
+	}
+}
+
 // TestDeployInitAIReader 以 deploy/init-ai-reader.sql 建立實際可登入的唯讀帳號（重複執行測冪等與改密碼），
 // 再以該帳號連線資料庫驗證只能讀 ai_* view、讀不到 products／users 等資料表。
 func TestDeployInitAIReader(t *testing.T) {

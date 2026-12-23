@@ -1,6 +1,6 @@
 # 任務書：模組三「產品資料庫」實作
 
-> 狀態：Phase 0（#152）、Phase 1（#149、#150）、Phase 2（#153）、Phase 4 已完成；第 10 節已決議（2026-12-22，全部依建議）；**Phase 3（食藥署資料匯入）暫緩**，資料已找到、待確認採用（12.5 節）；剩 Phase 5（工作台頁面，應做）
+> 狀態：Phase 0（#152）、Phase 1（#149、#150）、Phase 2（#153）、Phase 4（#154）、Phase 5（規格 #155＋實作）已完成；第 10 節已決議（2026-12-22，全部依建議）；**剩 Phase 3（食藥署資料匯入，暫緩中）**，資料已找到、待確認採用（12.5 節）
 > 對應：`docs/module-map.md` 模組三那行、ADR 0001（Go 唯一寫入者、Python 只讀 view）、`docs/tasks/workbench-react.md` 2.6 節（冷啟動資料表）
 > 使用方式：每次只交給 AI 工具一個 Phase；Phase 較大時拆成數個小 PR（依賴前一個的疊在它的分支上）。
 > **規劃書 6.1、9.2 不在 repo 中**：本任務書的資料表與冷啟動時一樣先依草稿設計；請提供這兩節，或確認「先依本草稿、差異之後以新的 migration 補上」。
@@ -361,6 +361,12 @@ migration 須由人主導（`db/CLAUDE.md`）：由 Hsu0930 指示 AI 起草 `00
 - `ai/pyproject.toml` 新增鎖定版本的 `db = ["psycopg[binary]==3.3.10"]` extra（`server` 改引用 `dietai[grpc,db]`），未安裝 `psycopg` 時仍可匯入 `InMemoryCatalog`。
 - `PostgresCatalog`（`ai/src/dietai/adapters/db/catalog.py`）連線一律設為 `read_only = True` 與 `REPEATABLE READ`，確保品項與別名讀自同一快照；SQL `NUMERIC` 除法尾端多餘的 `0` 經 `clean_decimal` 整理（不產生科學記號，遇到 `float`／`NaN`／`Infinity` 拒絕）。
 - CI 的 `ai` job 新增 `pgvector/pgvector:pg16` 服務容器與 `TEST_DATABASE_URL`（並在 `db/**`、`deploy/init-ai-reader.sql` 變更時觸發），整合測試將 `InMemoryCatalog.sample()` 的 20 筆資料（含每份原始值與被取代的舊資料）寫入真實資料表後，以 `deploy/init-ai-reader.sql` 建立的唯讀帳號驗證與 `InMemoryCatalog` 結果一致。
+
+### 12.8 Phase 5（2026-12-23；規格 #155）
+
+- 規格獨立為 PR #155（`proto/dietai/v1/workbench.proto` 新增 `WorkbenchService.GetCatalogItem`，`openapi/workbench.yaml` 新增 4 條須登入的 `/workbench/v1/catalog/*` 路由），數值一律以十進位字串傳遞、缺值省略。
+- Python 端由 `catalog_from_env` 依 `DATABASE_URL` 建立 `PostgresCatalog`（未設定或無 `psycopg` 時不阻擋服務啟動，只有 `GetCatalogItem` 回 `DB_UNAVAILABLE`）；`workbench/scripts/dev.mjs` 只把唯讀帳號 `AI_DB_USER` 推導給 Python，不回退到寫入帳號 `POSTGRES_USER`。
+- Go 端 `product.ItemService.Search`／`pgstore` 依品名、品牌、分類、條碼與正規化別名搜尋（逃脫 LIKE 萬用字元），`workbench` 轉接 4 條路由與 Python 對照；前端於「模組三 → 食物清單」（`/m3/catalog`）提供搜尋、詳情、新增別名與 Go／Python 並排比對。
 
 ---
 

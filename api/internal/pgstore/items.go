@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -127,6 +128,95 @@ func (r itemRepo) foodItem(ctx context.Context, id string) (product.Item, error)
 	it.Per100 = scanPer100(v)
 	it.Aliases = aliases
 	return it, nil
+}
+
+// Search 依品名、品牌、分類、條碼（原樣或 14 碼 GTIN）與別名（含正規化）搜尋目前有效的品項。
+// 查詢基底直接讀取 ai_food_items_v1，確保每 100 換算與 view 完全一致，並以 LEFT JOIN products 取得原樣條碼。
+func (r itemRepo) Search(ctx context.Context, filter product.SearchFilter, normalizedQuery string) (product.SearchResult, error) {
+	qPattern := ""
+	if filter.Query != "" {
+		qPattern = "%" + escapeLike(filter.Query) + "%"
+	}
+	normPattern := ""
+	if normalizedQuery != "" {
+		normPattern = "%" + escapeLike(normalizedQuery) + "%"
+	}
+	rows, err := r.q.Query(ctx, `
+		SELECT i.item_kind, i.item_id::text, i.name, i.brand, i.category, i.gtin, i.unit, i.serving_size::text,
+		       i.energy_kcal::text, i.protein_g::text, i.fat_g::text, i.saturated_fat_g::text,
+		       i.trans_fat_g::text, i.carbohydrate_g::text, i.sugar_g::text, i.sodium_mg::text,
+		       i.per_100_source,
+		       COALESCE(ARRAY(
+		           SELECT a.alias FROM food_aliases a
+		           WHERE COALESCE(a.product_id, a.food_id) = i.item_id
+		             AND ((i.item_kind = 'product' AND a.product_id = i.item_id)
+		               OR (i.item_kind = 'food'    AND a.food_id = i.item_id))
+		           ORDER BY a.created_at, a.id
+		       ), ARRAY[]::text[]),
+		       COUNT(*) OVER() AS total_count
+		FROM ai_food_items_v1 i
+		LEFT JOIN products p ON i.item_kind = 'product' AND p.id = i.item_id
+		WHERE ($1 = '' OR i.item_kind = $1)
+		  AND ($2 = ''
+		    OR i.name ILIKE $2 ESCAPE '\'
+		    OR COALESCE(i.brand, '') ILIKE $2 ESCAPE '\'
+		    OR COALESCE(i.category, '') ILIKE $2 ESCAPE '\'
+		    OR COALESCE(i.gtin, '') ILIKE $2 ESCAPE '\'
+		    OR COALESCE(p.barcode, '') ILIKE $2 ESCAPE '\'
+		    OR EXISTS (
+		        SELECT 1 FROM food_aliases a
+		        WHERE COALESCE(a.product_id, a.food_id) = i.item_id
+		          AND ((i.item_kind = 'product' AND a.product_id = i.item_id)
+		            OR (i.item_kind = 'food'    AND a.food_id = i.item_id))
+		          AND (a.alias ILIKE $2 ESCAPE '\'
+		            OR ($3 <> '' AND a.normalized LIKE $3 ESCAPE '\'))
+		    )
+		  )
+		ORDER BY i.item_kind, i.name, i.item_id
+		LIMIT $4`,
+		string(filter.Kind), qPattern, normPattern, filter.Limit,
+	)
+	if err != nil {
+		return product.SearchResult{}, fmt.Errorf("pgstore: 搜尋品項: %w", err)
+	}
+	defer rows.Close()
+
+	var res product.SearchResult
+	for rows.Next() {
+		var it product.Item
+		var kind string
+		var brand, category, gtin, serving, source *string
+		var v [8]*string
+		var aliases []string
+		var total int
+		if err := rows.Scan(
+			&kind, &it.Ref.ID, &it.Name, &brand, &category, &gtin, &it.Unit, &serving,
+			&v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7],
+			&source, &aliases, &total,
+		); err != nil {
+			return product.SearchResult{}, fmt.Errorf("pgstore: 讀取品項: %w", err)
+		}
+		it.Ref.Kind = product.ItemKind(kind)
+		it.Brand = deref(brand)
+		it.Category = deref(category)
+		it.GTIN = deref(gtin)
+		it.ServingSize = deref(serving)
+		it.Per100Source = product.Per100Source(deref(source))
+		it.Per100 = scanPer100(v)
+		it.Aliases = aliases
+		res.Items = append(res.Items, it)
+		res.Total = total
+	}
+	if err := rows.Err(); err != nil {
+		return product.SearchResult{}, fmt.Errorf("pgstore: 搜尋品項: %w", err)
+	}
+	return res, nil
+}
+
+// escapeLike 跳脫 LIKE／ILIKE 的萬用字元（%、_、\），讓搜尋 "100%" 比對字面上的 %。
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
 }
 
 // AddAlias 為目前有效的品項寫入一筆手動別名（source = 'manual'）。

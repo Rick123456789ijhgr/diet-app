@@ -90,6 +90,20 @@ export const routes = [
         element: <Navigate to={to} replace />,
       })),
       {
+        // 產品資料庫檢視（模組三 Phase 5）：須登入，比照冷啟動
+        path: 'm3',
+        element: <LoginGate />,
+        children: [
+          { index: true, element: <Navigate to="/m3/catalog" replace /> },
+          {
+            path: 'catalog',
+            lazy: async () => ({
+              Component: (await import('@/pages/CatalogPage')).CatalogPage,
+            }),
+          },
+        ],
+      },
+      {
         // 冷啟動上傳：須登入，未登入時顯示登入表單，登入後留在原網址
         path: 'coldstart',
         element: <LoginGate />,

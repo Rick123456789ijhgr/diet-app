@@ -1,10 +1,13 @@
 package product
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"sync"
 )
 
@@ -39,6 +42,60 @@ func (m *MemoryItems) Item(_ context.Context, ref ItemRef) (Item, error) {
 	}
 	it.Aliases = append([]string(nil), it.Aliases...)
 	return it, nil
+}
+
+func (m *MemoryItems) Search(_ context.Context, filter SearchFilter, normalizedQuery string) (SearchResult, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	qLower := strings.ToLower(filter.Query)
+	matched := make([]Item, 0, len(m.items))
+	for _, it := range m.items {
+		if filter.Kind != "" && it.Ref.Kind != filter.Kind {
+			continue
+		}
+		if filter.Query != "" && !matchesQuery(it, qLower, normalizedQuery) {
+			continue
+		}
+		it.Aliases = append([]string(nil), it.Aliases...)
+		matched = append(matched, it)
+	}
+	slices.SortFunc(matched, func(a, b Item) int {
+		if c := cmp.Compare(a.Ref.Kind, b.Ref.Kind); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.Name, b.Name); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Ref.ID, b.Ref.ID)
+	})
+	total := len(matched)
+	if filter.Limit > 0 && len(matched) > filter.Limit {
+		matched = matched[:filter.Limit]
+	}
+	return SearchResult{Items: matched, Total: total}, nil
+}
+
+func matchesQuery(it Item, qLower, normQuery string) bool {
+	for _, field := range []string{it.Name, it.Brand, it.Category, it.GTIN} {
+		if field == "" {
+			continue
+		}
+		if strings.Contains(strings.ToLower(field), qLower) {
+			return true
+		}
+		if normQuery != "" && strings.Contains(NormalizeAlias(field), normQuery) {
+			return true
+		}
+	}
+	for _, a := range it.Aliases {
+		if strings.Contains(strings.ToLower(a), qLower) {
+			return true
+		}
+		if normQuery != "" && strings.Contains(NormalizeAlias(a), normQuery) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *MemoryItems) AddAlias(_ context.Context, ref ItemRef, alias, normalized, _ string) error {

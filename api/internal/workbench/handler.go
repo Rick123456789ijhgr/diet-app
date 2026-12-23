@@ -20,6 +20,7 @@ import (
 	"github.com/your-org/diet-app/api/internal/coldstart"
 	"github.com/your-org/diet-app/api/internal/platform/aiclient"
 	"github.com/your-org/diet-app/api/internal/platform/requestid"
+	"github.com/your-org/diet-app/api/internal/product"
 )
 
 // MaxUploadBytes 是上傳影像的上限，與 gRPC 訊息上限一致。
@@ -44,9 +45,10 @@ type Options struct {
 	// DevTools 為 false 時，/workbench/v1/dev/* 一律回 404（線上部署不開）。
 	DevTools bool
 	Logger   *slog.Logger
-	// Auth、Coldstart 為 nil 時（沒有設定資料庫），登入與冷啟動路由回 503 DB_UNAVAILABLE。
+	// Auth、Coldstart、Catalog 為 nil 時（沒有設定資料庫），相關路由回 503 DB_UNAVAILABLE。
 	Auth      *auth.Service
 	Coldstart *coldstart.Service
+	Catalog   *product.ItemService
 	// SecureCookie 在 HTTPS 部署時設為 true，工作階段 Cookie 加上 Secure。
 	SecureCookie bool
 	// AllowedHosts 是開發工具路由在預設（DefaultAllowedHosts）之外另外接受的主機名稱；
@@ -72,7 +74,10 @@ func NewHTTPHandler(svc *Service, opts Options) http.Handler {
 		maxJSON = DefaultMaxJSONBytes
 	}
 	hosts := newHostSet(opts.AllowedHosts)
-	h := &handler{svc: svc, auth: opts.Auth, cs: opts.Coldstart, secureCookie: opts.SecureCookie}
+	h := &handler{
+		svc: svc, auth: opts.Auth, cs: opts.Coldstart, catalog: opts.Catalog,
+		devTools: opts.DevTools, secureCookie: opts.SecureCookie,
+	}
 	if h.cs == nil {
 		h.cs = coldstart.NewService(nil, nil, nil, logger) // 所有操作回 ErrUnavailable
 	}
@@ -193,11 +198,13 @@ func requestError(err error, field string) *Error {
 	return &Error{http.StatusBadRequest, "INVALID_REQUEST", err.Error(), field}
 }
 
-// handler 實作產生的 StrictServerInterface；只做轉接，邏輯在 Service、auth.Service、coldstart.Service。
+// handler 實作產生的 StrictServerInterface；只做轉接，邏輯在 Service、auth.Service、coldstart.Service、product.ItemService。
 type handler struct {
 	svc          *Service
 	auth         *auth.Service
 	cs           *coldstart.Service
+	catalog      *product.ItemService
+	devTools     bool
 	secureCookie bool
 }
 
@@ -480,21 +487,4 @@ func (h *handler) SetBestFlowTruth(ctx context.Context, req api.SetBestFlowTruth
 		return nil, err
 	}
 	return api.SetBestFlowTruth200JSONResponse(out), nil
-}
-
-// 模組三 Phase 5（產品資料庫頁面）：規格 PR 先回 501 NOT_IMPLEMENTED，待規格合併後實作。
-func (h *handler) SearchCatalogItems(context.Context, api.SearchCatalogItemsRequestObject) (api.SearchCatalogItemsResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-func (h *handler) GetCatalogItem(context.Context, api.GetCatalogItemRequestObject) (api.GetCatalogItemResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-func (h *handler) AddCatalogAlias(context.Context, api.AddCatalogAliasRequestObject) (api.AddCatalogAliasResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-func (h *handler) GetCatalogItemFromPython(context.Context, api.GetCatalogItemFromPythonRequestObject) (api.GetCatalogItemFromPythonResponseObject, error) {
-	return nil, errNotImplemented
 }
