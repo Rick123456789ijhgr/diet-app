@@ -117,6 +117,11 @@ class WorkbenchServiceStub:
                 request_serializer=dietai_dot_v1_dot_workbench__pb2.ReadLabelRequest.SerializeToString,
                 response_deserializer=dietai_dot_v1_dot_workbench__pb2.ReadLabelResponse.FromString,
                 _registered_method=True)
+        self.GetCatalogItem = channel.unary_unary(
+                '/dietai.v1.WorkbenchService/GetCatalogItem',
+                request_serializer=dietai_dot_v1_dot_workbench__pb2.GetCatalogItemRequest.SerializeToString,
+                response_deserializer=dietai_dot_v1_dot_workbench__pb2.GetCatalogItemResponse.FromString,
+                _registered_method=True)
 
 
 class WorkbenchServiceServicer:
@@ -261,6 +266,13 @@ class WorkbenchServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetCatalogItem(self, request, context):
+        """產品資料庫檢視（模組三 Phase 5）：以 Python 的 FoodCatalog.get 讀回單一品項，供工作台與 Go 端對照
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_WorkbenchServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -363,6 +375,11 @@ def add_WorkbenchServiceServicer_to_server(servicer, server):
                     servicer.ReadLabel,
                     request_deserializer=dietai_dot_v1_dot_workbench__pb2.ReadLabelRequest.FromString,
                     response_serializer=dietai_dot_v1_dot_workbench__pb2.ReadLabelResponse.SerializeToString,
+            ),
+            'GetCatalogItem': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetCatalogItem,
+                    request_deserializer=dietai_dot_v1_dot_workbench__pb2.GetCatalogItemRequest.FromString,
+                    response_serializer=dietai_dot_v1_dot_workbench__pb2.GetCatalogItemResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -908,6 +925,33 @@ class WorkbenchService:
             '/dietai.v1.WorkbenchService/ReadLabel',
             dietai_dot_v1_dot_workbench__pb2.ReadLabelRequest.SerializeToString,
             dietai_dot_v1_dot_workbench__pb2.ReadLabelResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetCatalogItem(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/dietai.v1.WorkbenchService/GetCatalogItem',
+            dietai_dot_v1_dot_workbench__pb2.GetCatalogItemRequest.SerializeToString,
+            dietai_dot_v1_dot_workbench__pb2.GetCatalogItemResponse.FromString,
             options,
             channel_credentials,
             insecure,

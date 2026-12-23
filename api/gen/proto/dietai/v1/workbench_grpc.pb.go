@@ -39,6 +39,7 @@ const (
 	WorkbenchService_UndoImageNames_FullMethodName      = "/dietai.v1.WorkbenchService/UndoImageNames"
 	WorkbenchService_ListFolders_FullMethodName         = "/dietai.v1.WorkbenchService/ListFolders"
 	WorkbenchService_ReadLabel_FullMethodName           = "/dietai.v1.WorkbenchService/ReadLabel"
+	WorkbenchService_GetCatalogItem_FullMethodName      = "/dietai.v1.WorkbenchService/GetCatalogItem"
 )
 
 // WorkbenchServiceClient is the client API for WorkbenchService service.
@@ -85,6 +86,8 @@ type WorkbenchServiceClient interface {
 	// 營養標示讀取（模組二 Phase 5）：與 LabelService.ParseLabel 同一個流程（read_label），
 	// 暫存影像帶有欄位真值時另以 evaluation.label.score_fields 評分
 	ReadLabel(ctx context.Context, in *ReadLabelRequest, opts ...grpc.CallOption) (*ReadLabelResponse, error)
+	// 產品資料庫檢視（模組三 Phase 5）：以 Python 的 FoodCatalog.get 讀回單一品項，供工作台與 Go 端對照
+	GetCatalogItem(ctx context.Context, in *GetCatalogItemRequest, opts ...grpc.CallOption) (*GetCatalogItemResponse, error)
 }
 
 type workbenchServiceClient struct {
@@ -322,6 +325,16 @@ func (c *workbenchServiceClient) ReadLabel(ctx context.Context, in *ReadLabelReq
 	return out, nil
 }
 
+func (c *workbenchServiceClient) GetCatalogItem(ctx context.Context, in *GetCatalogItemRequest, opts ...grpc.CallOption) (*GetCatalogItemResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetCatalogItemResponse)
+	err := c.cc.Invoke(ctx, WorkbenchService_GetCatalogItem_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // WorkbenchServiceServer is the server API for WorkbenchService service.
 // All implementations must embed UnimplementedWorkbenchServiceServer
 // for forward compatibility.
@@ -366,6 +379,8 @@ type WorkbenchServiceServer interface {
 	// 營養標示讀取（模組二 Phase 5）：與 LabelService.ParseLabel 同一個流程（read_label），
 	// 暫存影像帶有欄位真值時另以 evaluation.label.score_fields 評分
 	ReadLabel(context.Context, *ReadLabelRequest) (*ReadLabelResponse, error)
+	// 產品資料庫檢視（模組三 Phase 5）：以 Python 的 FoodCatalog.get 讀回單一品項，供工作台與 Go 端對照
+	GetCatalogItem(context.Context, *GetCatalogItemRequest) (*GetCatalogItemResponse, error)
 	mustEmbedUnimplementedWorkbenchServiceServer()
 }
 
@@ -435,6 +450,9 @@ func (UnimplementedWorkbenchServiceServer) ListFolders(context.Context, *ListFol
 }
 func (UnimplementedWorkbenchServiceServer) ReadLabel(context.Context, *ReadLabelRequest) (*ReadLabelResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReadLabel not implemented")
+}
+func (UnimplementedWorkbenchServiceServer) GetCatalogItem(context.Context, *GetCatalogItemRequest) (*GetCatalogItemResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetCatalogItem not implemented")
 }
 func (UnimplementedWorkbenchServiceServer) mustEmbedUnimplementedWorkbenchServiceServer() {}
 func (UnimplementedWorkbenchServiceServer) testEmbeddedByValue()                          {}
@@ -796,6 +814,24 @@ func _WorkbenchService_ReadLabel_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WorkbenchService_GetCatalogItem_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetCatalogItemRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkbenchServiceServer).GetCatalogItem(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkbenchService_GetCatalogItem_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkbenchServiceServer).GetCatalogItem(ctx, req.(*GetCatalogItemRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // WorkbenchService_ServiceDesc is the grpc.ServiceDesc for WorkbenchService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -870,6 +906,10 @@ var WorkbenchService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReadLabel",
 			Handler:    _WorkbenchService_ReadLabel_Handler,
+		},
+		{
+			MethodName: "GetCatalogItem",
+			Handler:    _WorkbenchService_GetCatalogItem_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
