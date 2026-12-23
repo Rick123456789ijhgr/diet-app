@@ -32,7 +32,7 @@
 - 發票品項對應到產品、產品資料庫的擴充與比對（模組三）。
 - 任何 LLM／VLM 呼叫（模組四）。模組二全部是規則式、確定性程式。
 - Flutter APP 的掃描畫面：`app/` 尚未建立 Flutter 專案，待 APP 骨架建立後另開任務書（見第 9 節）。
-- Open Food Facts 查詢：需要新的資料來源與 migration，待第 10 節決定後另開 Phase。
+- Open Food Facts 查詢：**暫不使用**（2026-12-24 決議；若未來需要再新增資料來源與 migration 另開 Phase）。
 - 營養標示 OCR 引擎的最終選擇：由 E2 階段零決定，本模組的程式只依賴 `OcrEngine` 介面。
 
 ---
@@ -255,7 +255,7 @@ func Parse(left, right []byte) (Invoice, error)   // right 可為 nil
 ## 9. 後續事項（本任務書不做，各自另開）
 
 - **Flutter APP 骨架與 `scan`**：`app/` 尚未建立 Flutter 專案。建立後以現成套件即時掃描條碼與發票雙 QR（ADR 0004），送 Go 的 `GET /products/by-barcode`、`POST /invoices/parse`。
-- **Open Food Facts 查詢與快取**：需新增資料來源（`products.source` 目前只允許 `coldstart`）與 migration。
+- **Open Food Facts 查詢與快取（暫不使用，2026-12-24 決議）**：若未來啟用，需新增資料來源（`products.source` 目前只允許 `coldstart`）與 migration。
 - **發票儲存與品項對應產品**：模組三。
 - **E2 正式實驗**：真實標示照片、兩人獨立標記、OCR 引擎階段零。Phase 1 完成後 E2 即以 `read_label` 為受測流程。
 
@@ -272,7 +272,7 @@ func Parse(left, right []byte) (Invoice, error)   // right 可為 nil
   - 工作台「發票」頁：顯示兩碼原始位元組與解析結果。
   - 評測：真實發票的解析成功率與警告分布（Go 端提供 CLI 或測試工具）。
   - 待決：編碼參數 `2`（Base64）解碼後的字元集，未確認前視為 UTF-8 並附警告；金額不一致的容許值（折扣、四捨五入），暫定 1 元、待校準。
-- **條碼查詢**：Open Food Facts 的營養數值只當候選、不寫入 `nutrition_facts`，只在冷啟動畫面作為對照。
+- **條碼查詢（暫不使用，2026-12-24 決議）**：Open Food Facts 的營養數值只當候選、不寫入 `nutrition_facts`，只在冷啟動畫面作為對照。
 
 ---
 
