@@ -481,3 +481,20 @@ func (h *handler) SetBestFlowTruth(ctx context.Context, req api.SetBestFlowTruth
 	}
 	return api.SetBestFlowTruth200JSONResponse(out), nil
 }
+
+// 模組三 Phase 5（產品資料庫頁面）：規格 PR 先回 501 NOT_IMPLEMENTED，待規格合併後實作。
+func (h *handler) SearchCatalogItems(context.Context, api.SearchCatalogItemsRequestObject) (api.SearchCatalogItemsResponseObject, error) {
+	return nil, errNotImplemented
+}
+
+func (h *handler) GetCatalogItem(context.Context, api.GetCatalogItemRequestObject) (api.GetCatalogItemResponseObject, error) {
+	return nil, errNotImplemented
+}
+
+func (h *handler) AddCatalogAlias(context.Context, api.AddCatalogAliasRequestObject) (api.AddCatalogAliasResponseObject, error) {
+	return nil, errNotImplemented
+}
+
+func (h *handler) GetCatalogItemFromPython(context.Context, api.GetCatalogItemFromPythonRequestObject) (api.GetCatalogItemFromPythonResponseObject, error) {
+	return nil, errNotImplemented
+}

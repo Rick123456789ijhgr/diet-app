@@ -9,6 +9,8 @@ info:
     - `/workbench/v1/auth/*`：登入。
     - `/workbench/v1/coldstart/*`：冷啟動上傳（任務書 2.6 節），須登入；不受開發模式影響。
       Go 未設定資料庫（DATABASE_URL）時回 503 DB_UNAVAILABLE。
+    - `/workbench/v1/catalog/*`：產品資料庫檢視與手動新增別名（模組三 Phase 5），須登入；
+      其中 `/python` 對照端點經 gRPC 呼叫 Python（須開啟開發模式且 Python 已設定唯讀資料庫）。
 
     設定參數（`config`、`ladder` 等）只帶與預設值不同的欄位，結構見 `GET /dev/config-schemas`。
     錯誤一律回傳 `Error`，`code` 為英文代碼，由前端對應中文。
@@ -25,6 +27,8 @@ tags:
     description: 開發工具（只在本機開發模式啟用）
   - name: coldstart
     description: 冷啟動上傳：包裝照片 → 前處理 → 人工確認 → 寫入產品資料庫
+  - name: catalog
+    description: 產品資料庫（模組三 Phase 5）：搜尋品項、手動新增別名、對照 Python 唯讀結果
 paths:
   /workbench/v1/auth/login:
     post:
@@ -1065,6 +1069,154 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/Unavailable"
+
+  /workbench/v1/catalog/items:
+    get:
+      operationId: searchCatalogItems
+      summary: 搜尋或列出產品資料庫品項（包裝產品與食藥署食物）
+      description: |
+        依品名、品牌、條碼（原樣或 14 碼 GTIN）與別名（含正規化）搜尋目前有效的品項；
+        q 省略或為空時列出前 limit 筆。數值一律為十進位字串，缺值省略（不轉成 0）。
+      tags: [catalog]
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: 搜尋關鍵字（品名、品牌、條碼或別名）；省略為全部
+          schema:
+            type: string
+        - name: kind
+          in: query
+          required: false
+          description: 只列出此種類（product 或 food）；省略為全部
+          schema:
+            $ref: "#/components/schemas/CatalogItemKind"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: 符合的品項清單與總筆數
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogSearchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/DbUnavailable"
+
+  /workbench/v1/catalog/items/{kind}/{item_id}:
+    get:
+      operationId: getCatalogItem
+      summary: 取得單一品項的每 100 營養值與別名（Go 端）
+      tags: [catalog]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CatalogItemKind"
+        - $ref: "#/components/parameters/CatalogItemId"
+      responses:
+        "200":
+          description: 品項內容
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DbUnavailable"
+
+  /workbench/v1/catalog/items/{kind}/{item_id}/aliases:
+    post:
+      operationId: addCatalogAlias
+      summary: 為品項新增一筆手動別名（source = manual）
+      description: |
+        由 Go 以 product.NormalizeAlias 計算正規化別名並寫入 food_aliases（created_by 為目前登入者）。
+        同一品項已有相同正規化別名時回 409 ALIAS_EXISTS；空白或正規化後為空回 400 INVALID_ALIAS。
+      tags: [catalog]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CatalogItemKind"
+        - $ref: "#/components/parameters/CatalogItemId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddCatalogAliasRequest"
+      responses:
+        "201":
+          description: 已新增別名；回傳更新後的品項
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 這個品項已有相同的正規化別名（ALIAS_EXISTS）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/DbUnavailable"
+
+  /workbench/v1/catalog/items/{kind}/{item_id}/python:
+    get:
+      operationId: getCatalogItemFromPython
+      summary: 取得 Python（FoodCatalog.get）讀到的同一筆品項，供工作台對照
+      description: |
+        經 gRPC 呼叫 WorkbenchService.GetCatalogItem，驗證 Python 透過唯讀帳號讀到的結果與 Go 一致。
+        未開啟開發模式時回 404；Python 未開啟開發模式回 502 AI_NOT_DEV_MODE；
+        Python 無法連線或未設定唯讀資料庫（DATABASE_URL）回 503（AI_UNAVAILABLE 或 DB_UNAVAILABLE）。
+      tags: [catalog]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CatalogItemKind"
+        - $ref: "#/components/parameters/CatalogItemId"
+      responses:
+        "200":
+          description: Python 讀取結果（found 為 false 表示 Python 查無此品項）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PythonCatalogItemResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          description: Python 未開啟開發模式（AI_NOT_DEV_MODE）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Python 服務無法連線（AI_UNAVAILABLE）或未設定唯讀資料庫（DB_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
   securitySchemes:
     sessionCookie:
@@ -1078,6 +1230,20 @@ components:
       in: path
       required: true
       description: 上傳的 ID
+      schema:
+        type: string
+    CatalogItemKind:
+      name: kind
+      in: path
+      required: true
+      description: 品項種類（product 或 food）
+      schema:
+        $ref: "#/components/schemas/CatalogItemKind"
+    CatalogItemId:
+      name: item_id
+      in: path
+      required: true
+      description: 品項 UUID
       schema:
         type: string
     ImageKind:
@@ -2298,3 +2464,96 @@ components:
           type: string
         product:
           $ref: "#/components/schemas/Product"
+
+    # ── 產品資料庫檢視（模組三 Phase 5） ──
+    CatalogItemKind:
+      type: string
+      enum: [product, food]
+      description: product＝包裝產品、food＝食藥署食物
+    CatalogPer100Source:
+      type: string
+      enum: [label, derived_from_serving, fda_tw]
+      description: label＝標示每 100 欄、derived_from_serving＝由每份欄換算、fda_tw＝食藥署資料
+    CatalogPer100:
+      type: object
+      description: 每 100 公克（或毫升）的八項營養素；十進位字串，省略表示缺值（NULL，不是 0）
+      properties:
+        energy_kcal:
+          type: string
+        protein_g:
+          type: string
+        fat_g:
+          type: string
+        saturated_fat_g:
+          type: string
+        trans_fat_g:
+          type: string
+        carbohydrate_g:
+          type: string
+        sugar_g:
+          type: string
+        sodium_mg:
+          type: string
+    CatalogItem:
+      type: object
+      required: [kind, id, name, unit, per_100, aliases]
+      properties:
+        kind:
+          $ref: "#/components/schemas/CatalogItemKind"
+        id:
+          type: string
+          description: 品項 UUID
+        name:
+          type: string
+        brand:
+          type: string
+          description: 品牌（產品才有）
+        category:
+          type: string
+          description: 食品分類（食藥署食物才有）
+        gtin:
+          type: string
+          description: 14 碼標準條碼（產品才有）
+        unit:
+          $ref: "#/components/schemas/ContentUnit"
+        serving_size:
+          type: string
+          description: 每份量（十進位字串，單位同 unit）
+        per_100:
+          $ref: "#/components/schemas/CatalogPer100"
+        per_100_source:
+          $ref: "#/components/schemas/CatalogPer100Source"
+        aliases:
+          type: array
+          items:
+            type: string
+          description: 品名別名原樣
+    CatalogSearchResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CatalogItem"
+        total:
+          type: integer
+          minimum: 0
+          description: 符合條件的總筆數（可能大於 items 長度）
+    AddCatalogAliasRequest:
+      type: object
+      required: [alias]
+      properties:
+        alias:
+          type: string
+          description: 要新增的手動別名原樣
+    PythonCatalogItemResponse:
+      type: object
+      required: [found]
+      properties:
+        found:
+          type: boolean
+          description: Python 的 FoodCatalog.get 是否查到這個品項
+        item:
+          $ref: "#/components/schemas/CatalogItem"
+          description: found 為 true 時才提供

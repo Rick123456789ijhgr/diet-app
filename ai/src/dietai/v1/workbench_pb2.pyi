@@ -360,3 +360,65 @@ class ReadLabelResponse(_message.Message):
     truth: LabelTruthScore
     truth_error: str
     def __init__(self, reading: _Optional[_Union[_label_pb2.ParseLabelResponse, _Mapping]] = ..., truth: _Optional[_Union[LabelTruthScore, _Mapping]] = ..., truth_error: _Optional[str] = ...) -> None: ...
+
+class GetCatalogItemRequest(_message.Message):
+    __slots__ = ("kind", "id")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    ID_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    id: str
+    def __init__(self, kind: _Optional[str] = ..., id: _Optional[str] = ...) -> None: ...
+
+class CatalogPer100(_message.Message):
+    __slots__ = ("energy_kcal", "protein_g", "fat_g", "saturated_fat_g", "trans_fat_g", "carbohydrate_g", "sugar_g", "sodium_mg")
+    ENERGY_KCAL_FIELD_NUMBER: _ClassVar[int]
+    PROTEIN_G_FIELD_NUMBER: _ClassVar[int]
+    FAT_G_FIELD_NUMBER: _ClassVar[int]
+    SATURATED_FAT_G_FIELD_NUMBER: _ClassVar[int]
+    TRANS_FAT_G_FIELD_NUMBER: _ClassVar[int]
+    CARBOHYDRATE_G_FIELD_NUMBER: _ClassVar[int]
+    SUGAR_G_FIELD_NUMBER: _ClassVar[int]
+    SODIUM_MG_FIELD_NUMBER: _ClassVar[int]
+    energy_kcal: str
+    protein_g: str
+    fat_g: str
+    saturated_fat_g: str
+    trans_fat_g: str
+    carbohydrate_g: str
+    sugar_g: str
+    sodium_mg: str
+    def __init__(self, energy_kcal: _Optional[str] = ..., protein_g: _Optional[str] = ..., fat_g: _Optional[str] = ..., saturated_fat_g: _Optional[str] = ..., trans_fat_g: _Optional[str] = ..., carbohydrate_g: _Optional[str] = ..., sugar_g: _Optional[str] = ..., sodium_mg: _Optional[str] = ...) -> None: ...
+
+class CatalogItem(_message.Message):
+    __slots__ = ("kind", "id", "name", "brand", "category", "gtin", "unit", "serving_size", "per_100", "per_100_source", "aliases")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    BRAND_FIELD_NUMBER: _ClassVar[int]
+    CATEGORY_FIELD_NUMBER: _ClassVar[int]
+    GTIN_FIELD_NUMBER: _ClassVar[int]
+    UNIT_FIELD_NUMBER: _ClassVar[int]
+    SERVING_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PER_100_FIELD_NUMBER: _ClassVar[int]
+    PER_100_SOURCE_FIELD_NUMBER: _ClassVar[int]
+    ALIASES_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    id: str
+    name: str
+    brand: str
+    category: str
+    gtin: str
+    unit: str
+    serving_size: str
+    per_100: CatalogPer100
+    per_100_source: str
+    aliases: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, kind: _Optional[str] = ..., id: _Optional[str] = ..., name: _Optional[str] = ..., brand: _Optional[str] = ..., category: _Optional[str] = ..., gtin: _Optional[str] = ..., unit: _Optional[str] = ..., serving_size: _Optional[str] = ..., per_100: _Optional[_Union[CatalogPer100, _Mapping]] = ..., per_100_source: _Optional[str] = ..., aliases: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class GetCatalogItemResponse(_message.Message):
+    __slots__ = ("found", "item")
+    FOUND_FIELD_NUMBER: _ClassVar[int]
+    ITEM_FIELD_NUMBER: _ClassVar[int]
+    found: bool
+    item: CatalogItem
+    def __init__(self, found: _Optional[bool] = ..., item: _Optional[_Union[CatalogItem, _Mapping]] = ...) -> None: ...

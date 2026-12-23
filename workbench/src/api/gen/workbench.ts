@@ -642,6 +642,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workbench/v1/catalog/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 搜尋或列出產品資料庫品項（包裝產品與食藥署食物）
+         * @description 依品名、品牌、條碼（原樣或 14 碼 GTIN）與別名（含正規化）搜尋目前有效的品項；
+         *     q 省略或為空時列出前 limit 筆。數值一律為十進位字串，缺值省略（不轉成 0）。
+         */
+        get: operations["searchCatalogItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workbench/v1/catalog/items/{kind}/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 取得單一品項的每 100 營養值與別名（Go 端） */
+        get: operations["getCatalogItem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workbench/v1/catalog/items/{kind}/{item_id}/aliases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 為品項新增一筆手動別名（source = manual）
+         * @description 由 Go 以 product.NormalizeAlias 計算正規化別名並寫入 food_aliases（created_by 為目前登入者）。
+         *     同一品項已有相同正規化別名時回 409 ALIAS_EXISTS；空白或正規化後為空回 400 INVALID_ALIAS。
+         */
+        post: operations["addCatalogAlias"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workbench/v1/catalog/items/{kind}/{item_id}/python": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 取得 Python（FoodCatalog.get）讀到的同一筆品項，供工作台對照
+         * @description 經 gRPC 呼叫 WorkbenchService.GetCatalogItem，驗證 Python 透過唯讀帳號讀到的結果與 Go 一致。
+         *     未開啟開發模式時回 404；Python 未開啟開發模式回 502 AI_NOT_DEV_MODE；
+         *     Python 無法連線或未設定唯讀資料庫（DATABASE_URL）回 503（AI_UNAVAILABLE 或 DB_UNAVAILABLE）。
+         */
+        get: operations["getCatalogItemFromPython"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1218,6 +1299,61 @@ export interface components {
             message: string;
             product?: components["schemas"]["Product"];
         };
+        /**
+         * @description product＝包裝產品、food＝食藥署食物
+         * @enum {string}
+         */
+        CatalogItemKind: "product" | "food";
+        /**
+         * @description label＝標示每 100 欄、derived_from_serving＝由每份欄換算、fda_tw＝食藥署資料
+         * @enum {string}
+         */
+        CatalogPer100Source: "label" | "derived_from_serving" | "fda_tw";
+        /** @description 每 100 公克（或毫升）的八項營養素；十進位字串，省略表示缺值（NULL，不是 0） */
+        CatalogPer100: {
+            energy_kcal?: string;
+            protein_g?: string;
+            fat_g?: string;
+            saturated_fat_g?: string;
+            trans_fat_g?: string;
+            carbohydrate_g?: string;
+            sugar_g?: string;
+            sodium_mg?: string;
+        };
+        CatalogItem: {
+            kind: components["schemas"]["CatalogItemKind"];
+            /** @description 品項 UUID */
+            id: string;
+            name: string;
+            /** @description 品牌（產品才有） */
+            brand?: string;
+            /** @description 食品分類（食藥署食物才有） */
+            category?: string;
+            /** @description 14 碼標準條碼（產品才有） */
+            gtin?: string;
+            unit: components["schemas"]["ContentUnit"];
+            /** @description 每份量（十進位字串，單位同 unit） */
+            serving_size?: string;
+            per_100: components["schemas"]["CatalogPer100"];
+            per_100_source?: components["schemas"]["CatalogPer100Source"];
+            /** @description 品名別名原樣 */
+            aliases: string[];
+        };
+        CatalogSearchResponse: {
+            items: components["schemas"]["CatalogItem"][];
+            /** @description 符合條件的總筆數（可能大於 items 長度） */
+            total: number;
+        };
+        AddCatalogAliasRequest: {
+            /** @description 要新增的手動別名原樣 */
+            alias: string;
+        };
+        PythonCatalogItemResponse: {
+            /** @description Python 的 FoodCatalog.get 是否查到這個品項 */
+            found: boolean;
+            /** @description found 為 true 時才提供 */
+            item?: components["schemas"]["CatalogItem"];
+        };
     };
     responses: {
         /** @description 條碼已存在（BARCODE_EXISTS）或上傳已確認／退回（SUBMISSION_CLOSED） */
@@ -1314,6 +1450,10 @@ export interface components {
     parameters: {
         /** @description 上傳的 ID */
         SubmissionId: string;
+        /** @description 品項種類（product 或 food） */
+        CatalogItemKind: components["schemas"]["CatalogItemKind"];
+        /** @description 品項 UUID */
+        CatalogItemId: string;
         ImageKind: components["schemas"]["ImageKind"];
         /** @description 上次取得的 updated_at；與目前版本不同時回 412，避免覆蓋別人的修改 */
         IfMatch: string;
@@ -2432,6 +2572,150 @@ export interface operations {
             403: components["responses"]["SplitLocked"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["Unavailable"];
+        };
+    };
+    searchCatalogItems: {
+        parameters: {
+            query?: {
+                /** @description 搜尋關鍵字（品名、品牌、條碼或別名）；省略為全部 */
+                q?: string;
+                /** @description 只列出此種類（product 或 food）；省略為全部 */
+                kind?: components["schemas"]["CatalogItemKind"];
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 符合的品項清單與總筆數 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSearchResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["DbUnavailable"];
+        };
+    };
+    getCatalogItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 品項種類（product 或 food） */
+                kind: components["parameters"]["CatalogItemKind"];
+                /** @description 品項 UUID */
+                item_id: components["parameters"]["CatalogItemId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 品項內容 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["DbUnavailable"];
+        };
+    };
+    addCatalogAlias: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 品項種類（product 或 food） */
+                kind: components["parameters"]["CatalogItemKind"];
+                /** @description 品項 UUID */
+                item_id: components["parameters"]["CatalogItemId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddCatalogAliasRequest"];
+            };
+        };
+        responses: {
+            /** @description 已新增別名；回傳更新後的品項 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description 這個品項已有相同的正規化別名（ALIAS_EXISTS） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["DbUnavailable"];
+        };
+    };
+    getCatalogItemFromPython: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 品項種類（product 或 food） */
+                kind: components["parameters"]["CatalogItemKind"];
+                /** @description 品項 UUID */
+                item_id: components["parameters"]["CatalogItemId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Python 讀取結果（found 為 false 表示 Python 查無此品項） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PythonCatalogItemResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description Python 未開啟開發模式（AI_NOT_DEV_MODE） */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Python 服務無法連線（AI_UNAVAILABLE）或未設定唯讀資料庫（DB_UNAVAILABLE） */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
 }

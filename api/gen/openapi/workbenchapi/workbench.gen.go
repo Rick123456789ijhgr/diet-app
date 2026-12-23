@@ -20,6 +20,45 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for CatalogItemKind.
+const (
+	CatalogItemKindFood    CatalogItemKind = "food"
+	CatalogItemKindProduct CatalogItemKind = "product"
+)
+
+// Valid indicates whether the value is a known member of the CatalogItemKind enum.
+func (e CatalogItemKind) Valid() bool {
+	switch e {
+	case CatalogItemKindFood:
+		return true
+	case CatalogItemKindProduct:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogPer100Source.
+const (
+	CatalogPer100SourceDerivedFromServing CatalogPer100Source = "derived_from_serving"
+	CatalogPer100SourceFdaTw              CatalogPer100Source = "fda_tw"
+	CatalogPer100SourceLabel              CatalogPer100Source = "label"
+)
+
+// Valid indicates whether the value is a known member of the CatalogPer100Source enum.
+func (e CatalogPer100Source) Valid() bool {
+	switch e {
+	case CatalogPer100SourceDerivedFromServing:
+		return true
+	case CatalogPer100SourceFdaTw:
+		return true
+	case CatalogPer100SourceLabel:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConfigFieldType.
 const (
 	Bool  ConfigFieldType = "bool"
@@ -242,6 +281,12 @@ func (e SynthesizeRequestScene) Valid() bool {
 	}
 }
 
+// AddCatalogAliasRequest defines model for AddCatalogAliasRequest.
+type AddCatalogAliasRequest struct {
+	// Alias 要新增的手動別名原樣
+	Alias string `json:"alias"`
+}
+
 // BarcodeHit defines model for BarcodeHit.
 type BarcodeHit struct {
 	Format string `json:"format"`
@@ -278,6 +323,64 @@ type Box struct {
 	W int `json:"w"`
 	X int `json:"x"`
 	Y int `json:"y"`
+}
+
+// CatalogItem defines model for CatalogItem.
+type CatalogItem struct {
+	// Aliases 品名別名原樣
+	Aliases []string `json:"aliases"`
+
+	// Brand 品牌（產品才有）
+	Brand *string `json:"brand,omitempty"`
+
+	// Category 食品分類（食藥署食物才有）
+	Category *string `json:"category,omitempty"`
+
+	// Gtin 14 碼標準條碼（產品才有）
+	Gtin *string `json:"gtin,omitempty"`
+
+	// Id 品項 UUID
+	Id string `json:"id"`
+
+	// Kind product＝包裝產品、food＝食藥署食物
+	Kind CatalogItemKind `json:"kind"`
+	Name string          `json:"name"`
+
+	// Per100 每 100 公克（或毫升）的八項營養素；十進位字串，省略表示缺值（NULL，不是 0）
+	Per100 CatalogPer100 `json:"per_100"`
+
+	// Per100Source label＝標示每 100 欄、derived_from_serving＝由每份欄換算、fda_tw＝食藥署資料
+	Per100Source *CatalogPer100Source `json:"per_100_source,omitempty"`
+
+	// ServingSize 每份量（十進位字串，單位同 unit）
+	ServingSize *string     `json:"serving_size,omitempty"`
+	Unit        ContentUnit `json:"unit"`
+}
+
+// CatalogItemKind product＝包裝產品、food＝食藥署食物
+type CatalogItemKind string
+
+// CatalogPer100 每 100 公克（或毫升）的八項營養素；十進位字串，省略表示缺值（NULL，不是 0）
+type CatalogPer100 struct {
+	CarbohydrateG *string `json:"carbohydrate_g,omitempty"`
+	EnergyKcal    *string `json:"energy_kcal,omitempty"`
+	FatG          *string `json:"fat_g,omitempty"`
+	ProteinG      *string `json:"protein_g,omitempty"`
+	SaturatedFatG *string `json:"saturated_fat_g,omitempty"`
+	SodiumMg      *string `json:"sodium_mg,omitempty"`
+	SugarG        *string `json:"sugar_g,omitempty"`
+	TransFatG     *string `json:"trans_fat_g,omitempty"`
+}
+
+// CatalogPer100Source label＝標示每 100 欄、derived_from_serving＝由每份欄換算、fda_tw＝食藥署資料
+type CatalogPer100Source string
+
+// CatalogSearchResponse defines model for CatalogSearchResponse.
+type CatalogSearchResponse struct {
+	Items []CatalogItem `json:"items"`
+
+	// Total 符合條件的總筆數（可能大於 items 長度）
+	Total int `json:"total"`
 }
 
 // ConfigClass defines model for ConfigClass.
@@ -765,6 +868,15 @@ type ProductImage struct {
 	Width        int       `json:"width"`
 }
 
+// PythonCatalogItemResponse defines model for PythonCatalogItemResponse.
+type PythonCatalogItemResponse struct {
+	// Found Python 的 FoodCatalog.get 是否查到這個品項
+	Found bool `json:"found"`
+
+	// Item found 為 true 時才提供
+	Item *CatalogItem `json:"item,omitempty"`
+}
+
 // QualityResult defines model for QualityResult.
 type QualityResult struct {
 	BlurScore      float64 `json:"blur_score"`
@@ -957,6 +1069,9 @@ type BestFlowMinGain = int
 // BestFlowRunId defines model for BestFlowRunId.
 type BestFlowRunId = string
 
+// CatalogItemId defines model for CatalogItemId.
+type CatalogItemId = string
+
 // E1Root defines model for E1Root.
 type E1Root = string
 
@@ -1001,6 +1116,16 @@ type Unauthorized = Error
 
 // Unavailable defines model for Unavailable.
 type Unavailable = Error
+
+// SearchCatalogItemsParams defines parameters for SearchCatalogItems.
+type SearchCatalogItemsParams struct {
+	// Q 搜尋關鍵字（品名、品牌、條碼或別名）；省略為全部
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Kind 只列出此種類（product 或 food）；省略為全部
+	Kind  *CatalogItemKind `form:"kind,omitempty" json:"kind,omitempty"`
+	Limit *int             `form:"limit,omitempty" json:"limit,omitempty"`
+}
 
 // ListSubmissionsParams defines parameters for ListSubmissions.
 type ListSubmissionsParams struct {
@@ -1099,6 +1224,9 @@ type PutImageMultipartBody struct {
 
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody = LoginRequest
+
+// AddCatalogAliasJSONRequestBody defines body for AddCatalogAlias for application/json ContentType.
+type AddCatalogAliasJSONRequestBody = AddCatalogAliasRequest
 
 // ConfirmSubmissionJSONRequestBody defines body for ConfirmSubmission for application/json ContentType.
 type ConfirmSubmissionJSONRequestBody = ConfirmRequest
@@ -1239,6 +1367,18 @@ type ServerInterface interface {
 	// GetMe 目前登入者
 	// (GET /workbench/v1/auth/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// SearchCatalogItems 搜尋或列出產品資料庫品項（包裝產品與食藥署食物）
+	// (GET /workbench/v1/catalog/items)
+	SearchCatalogItems(w http.ResponseWriter, r *http.Request, params SearchCatalogItemsParams)
+	// GetCatalogItem 取得單一品項的每 100 營養值與別名（Go 端）
+	// (GET /workbench/v1/catalog/items/{kind}/{item_id})
+	GetCatalogItem(w http.ResponseWriter, r *http.Request, kind CatalogItemKind, itemId CatalogItemId)
+	// AddCatalogAlias 為品項新增一筆手動別名（source = manual）
+	// (POST /workbench/v1/catalog/items/{kind}/{item_id}/aliases)
+	AddCatalogAlias(w http.ResponseWriter, r *http.Request, kind CatalogItemKind, itemId CatalogItemId)
+	// GetCatalogItemFromPython 取得 Python（FoodCatalog.get）讀到的同一筆品項，供工作台對照
+	// (GET /workbench/v1/catalog/items/{kind}/{item_id}/python)
+	GetCatalogItemFromPython(w http.ResponseWriter, r *http.Request, kind CatalogItemKind, itemId CatalogItemId)
 	// GetProduct 以條碼查產品（UPC-A 與 EAN-13 視為同一條碼）
 	// (GET /workbench/v1/coldstart/products/{barcode})
 	GetProduct(w http.ResponseWriter, r *http.Request, barcode string)
@@ -1385,6 +1525,170 @@ func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request)
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetMe(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SearchCatalogItems operation middleware
+func (siw *ServerInterfaceWrapper) SearchCatalogItems(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchCatalogItemsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "kind", r.URL.Query(), &params.Kind, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "kind"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchCatalogItems(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCatalogItem operation middleware
+func (siw *ServerInterfaceWrapper) GetCatalogItem(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "kind" -------------
+	var kind CatalogItemKind
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kind", r.PathValue("kind"), &kind, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "item_id" -------------
+	var itemId CatalogItemId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "item_id", r.PathValue("item_id"), &itemId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "item_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCatalogItem(w, r, kind, itemId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddCatalogAlias operation middleware
+func (siw *ServerInterfaceWrapper) AddCatalogAlias(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "kind" -------------
+	var kind CatalogItemKind
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kind", r.PathValue("kind"), &kind, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "item_id" -------------
+	var itemId CatalogItemId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "item_id", r.PathValue("item_id"), &itemId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "item_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddCatalogAlias(w, r, kind, itemId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCatalogItemFromPython operation middleware
+func (siw *ServerInterfaceWrapper) GetCatalogItemFromPython(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "kind" -------------
+	var kind CatalogItemKind
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kind", r.PathValue("kind"), &kind, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "item_id" -------------
+	var itemId CatalogItemId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "item_id", r.PathValue("item_id"), &itemId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "item_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCatalogItemFromPython(w, r, kind, itemId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2465,6 +2769,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/workbench/v1/dev/image-naming/apply", wrapper.ApplyImageNames)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/workbench/v1/dev/image-naming/undo", wrapper.UndoImageNames)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/workbench/v1/dev/folders", wrapper.ListFolders)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/workbench/v1/catalog/items", wrapper.SearchCatalogItems)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/workbench/v1/catalog/items/{kind}/{item_id}", wrapper.GetCatalogItem)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/workbench/v1/catalog/items/{kind}/{item_id}/aliases", wrapper.AddCatalogAlias)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/workbench/v1/catalog/items/{kind}/{item_id}/python", wrapper.GetCatalogItemFromPython)
 
 	return m
 }
@@ -2644,6 +2952,308 @@ func (response GetMe401JSONResponse) VisitGetMeResponse(w http.ResponseWriter) e
 type GetMe503JSONResponse struct{ DbUnavailableJSONResponse }
 
 func (response GetMe503JSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchCatalogItemsRequestObject struct {
+	Params SearchCatalogItemsParams
+}
+
+type SearchCatalogItemsResponseObject interface {
+	VisitSearchCatalogItemsResponse(w http.ResponseWriter) error
+}
+
+type SearchCatalogItems200JSONResponse CatalogSearchResponse
+
+func (response SearchCatalogItems200JSONResponse) VisitSearchCatalogItemsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchCatalogItems400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SearchCatalogItems400JSONResponse) VisitSearchCatalogItemsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchCatalogItems401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SearchCatalogItems401JSONResponse) VisitSearchCatalogItemsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchCatalogItems503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response SearchCatalogItems503JSONResponse) VisitSearchCatalogItemsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogItemRequestObject struct {
+	Kind   CatalogItemKind `json:"kind"`
+	ItemId CatalogItemId   `json:"item_id"`
+}
+
+type GetCatalogItemResponseObject interface {
+	VisitGetCatalogItemResponse(w http.ResponseWriter) error
+}
+
+type GetCatalogItem200JSONResponse CatalogItem
+
+func (response GetCatalogItem200JSONResponse) VisitGetCatalogItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogItem401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetCatalogItem401JSONResponse) VisitGetCatalogItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogItem404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetCatalogItem404JSONResponse) VisitGetCatalogItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogItem503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response GetCatalogItem503JSONResponse) VisitGetCatalogItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddCatalogAliasRequestObject struct {
+	Kind   CatalogItemKind `json:"kind"`
+	ItemId CatalogItemId   `json:"item_id"`
+	Body   *AddCatalogAliasJSONRequestBody
+}
+
+type AddCatalogAliasResponseObject interface {
+	VisitAddCatalogAliasResponse(w http.ResponseWriter) error
+}
+
+type AddCatalogAlias201JSONResponse CatalogItem
+
+func (response AddCatalogAlias201JSONResponse) VisitAddCatalogAliasResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddCatalogAlias400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AddCatalogAlias400JSONResponse) VisitAddCatalogAliasResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddCatalogAlias401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AddCatalogAlias401JSONResponse) VisitAddCatalogAliasResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddCatalogAlias404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response AddCatalogAlias404JSONResponse) VisitAddCatalogAliasResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddCatalogAlias409JSONResponse Error
+
+func (response AddCatalogAlias409JSONResponse) VisitAddCatalogAliasResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddCatalogAlias503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response AddCatalogAlias503JSONResponse) VisitAddCatalogAliasResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogItemFromPythonRequestObject struct {
+	Kind   CatalogItemKind `json:"kind"`
+	ItemId CatalogItemId   `json:"item_id"`
+}
+
+type GetCatalogItemFromPythonResponseObject interface {
+	VisitGetCatalogItemFromPythonResponse(w http.ResponseWriter) error
+}
+
+type GetCatalogItemFromPython200JSONResponse PythonCatalogItemResponse
+
+func (response GetCatalogItemFromPython200JSONResponse) VisitGetCatalogItemFromPythonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogItemFromPython401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetCatalogItemFromPython401JSONResponse) VisitGetCatalogItemFromPythonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogItemFromPython404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetCatalogItemFromPython404JSONResponse) VisitGetCatalogItemFromPythonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogItemFromPython502JSONResponse Error
+
+func (response GetCatalogItemFromPython502JSONResponse) VisitGetCatalogItemFromPythonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogItemFromPython503JSONResponse Error
+
+func (response GetCatalogItemFromPython503JSONResponse) VisitGetCatalogItemFromPythonResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -5292,6 +5902,18 @@ type StrictServerInterface interface {
 	// GetMe 目前登入者
 	// (GET /workbench/v1/auth/me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// SearchCatalogItems 搜尋或列出產品資料庫品項（包裝產品與食藥署食物）
+	// (GET /workbench/v1/catalog/items)
+	SearchCatalogItems(ctx context.Context, request SearchCatalogItemsRequestObject) (SearchCatalogItemsResponseObject, error)
+	// GetCatalogItem 取得單一品項的每 100 營養值與別名（Go 端）
+	// (GET /workbench/v1/catalog/items/{kind}/{item_id})
+	GetCatalogItem(ctx context.Context, request GetCatalogItemRequestObject) (GetCatalogItemResponseObject, error)
+	// AddCatalogAlias 為品項新增一筆手動別名（source = manual）
+	// (POST /workbench/v1/catalog/items/{kind}/{item_id}/aliases)
+	AddCatalogAlias(ctx context.Context, request AddCatalogAliasRequestObject) (AddCatalogAliasResponseObject, error)
+	// GetCatalogItemFromPython 取得 Python（FoodCatalog.get）讀到的同一筆品項，供工作台對照
+	// (GET /workbench/v1/catalog/items/{kind}/{item_id}/python)
+	GetCatalogItemFromPython(ctx context.Context, request GetCatalogItemFromPythonRequestObject) (GetCatalogItemFromPythonResponseObject, error)
 	// GetProduct 以條碼查產品（UPC-A 與 EAN-13 視為同一條碼）
 	// (GET /workbench/v1/coldstart/products/{barcode})
 	GetProduct(ctx context.Context, request GetProductRequestObject) (GetProductResponseObject, error)
@@ -5507,6 +6129,120 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMeResponseObject); ok {
 		if err := validResponse.VisitGetMeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SearchCatalogItems operation middleware
+func (sh *strictHandler) SearchCatalogItems(w http.ResponseWriter, r *http.Request, params SearchCatalogItemsParams) {
+	var request SearchCatalogItemsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SearchCatalogItems(ctx, request.(SearchCatalogItemsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SearchCatalogItems")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchCatalogItemsResponseObject); ok {
+		if err := validResponse.VisitSearchCatalogItemsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCatalogItem operation middleware
+func (sh *strictHandler) GetCatalogItem(w http.ResponseWriter, r *http.Request, kind CatalogItemKind, itemId CatalogItemId) {
+	var request GetCatalogItemRequestObject
+
+	request.Kind = kind
+	request.ItemId = itemId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetCatalogItem(ctx, request.(GetCatalogItemRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCatalogItem")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCatalogItemResponseObject); ok {
+		if err := validResponse.VisitGetCatalogItemResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddCatalogAlias operation middleware
+func (sh *strictHandler) AddCatalogAlias(w http.ResponseWriter, r *http.Request, kind CatalogItemKind, itemId CatalogItemId) {
+	var request AddCatalogAliasRequestObject
+
+	request.Kind = kind
+	request.ItemId = itemId
+
+	var body AddCatalogAliasJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddCatalogAlias(ctx, request.(AddCatalogAliasRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddCatalogAlias")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddCatalogAliasResponseObject); ok {
+		if err := validResponse.VisitAddCatalogAliasResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCatalogItemFromPython operation middleware
+func (sh *strictHandler) GetCatalogItemFromPython(w http.ResponseWriter, r *http.Request, kind CatalogItemKind, itemId CatalogItemId) {
+	var request GetCatalogItemFromPythonRequestObject
+
+	request.Kind = kind
+	request.ItemId = itemId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetCatalogItemFromPython(ctx, request.(GetCatalogItemFromPythonRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCatalogItemFromPython")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCatalogItemFromPythonResponseObject); ok {
+		if err := validResponse.VisitGetCatalogItemFromPythonResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

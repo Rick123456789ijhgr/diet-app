@@ -46,6 +46,8 @@ service WorkbenchService {
   // 營養標示讀取（模組二 Phase 5）：與 LabelService.ParseLabel 同一個流程（read_label），
   // 暫存影像帶有欄位真值時另以 evaluation.label.score_fields 評分
   rpc ReadLabel(ReadLabelRequest) returns (ReadLabelResponse);
+  // 產品資料庫檢視（模組三 Phase 5）：以 Python 的 FoodCatalog.get 讀回單一品項，供工作台與 Go 端對照
+  rpc GetCatalogItem(GetCatalogItemRequest) returns (GetCatalogItemResponse);
 }
 
 // 暫存影像。image_id 與診斷影像的 ID 共用同一個空間，皆可由 GetArtifact 取得
@@ -282,4 +284,41 @@ message ReadLabelResponse {
   ParseLabelResponse reading = 1;
   LabelTruthScore truth = 2; // 影像沒有欄位真值時不設定
   string truth_error = 3; // 影像帶有真值但格式不符時的原因（不影響讀取結果）
+}
+
+message GetCatalogItemRequest {
+  string kind = 1; // product 或 food
+  string id = 2; // UUID
+}
+
+// 每 100 公克（或毫升）的八項營養素；十進位字串，不設定表示缺值（NULL，不是 0）
+message CatalogPer100 {
+  optional string energy_kcal = 1;
+  optional string protein_g = 2;
+  optional string fat_g = 3;
+  optional string saturated_fat_g = 4;
+  optional string trans_fat_g = 5;
+  optional string carbohydrate_g = 6;
+  optional string sugar_g = 7;
+  optional string sodium_mg = 8;
+}
+
+// 對應 Python dietai.domain.food.FoodItem 與資料庫 ai_food_items_v1
+message CatalogItem {
+  string kind = 1; // product 或 food
+  string id = 2; // UUID
+  string name = 3;
+  optional string brand = 4;
+  optional string category = 5;
+  optional string gtin = 6;
+  string unit = 7; // g 或 ml
+  optional string serving_size = 8; // 十進位字串
+  CatalogPer100 per_100 = 9;
+  optional string per_100_source = 10; // label／derived_from_serving／fda_tw
+  repeated string aliases = 11;
+}
+
+message GetCatalogItemResponse {
+  bool found = 1;
+  CatalogItem item = 2; // found 為 false 時不設定
 }
