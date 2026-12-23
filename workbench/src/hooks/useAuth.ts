@@ -7,6 +7,8 @@ import { api, ApiError, unwrap, type User } from '@/api/client'
 export const ME_KEY = ['auth', 'me'] as const
 /** 冷啟動相關查詢的共同前綴；登出時清掉 */
 export const COLDSTART_KEY = 'coldstart'
+/** 產品資料庫查詢的共同前綴；登出時清掉 */
+export const CATALOG_KEY = 'catalog'
 
 async function fetchMe(signal: AbortSignal): Promise<User | null> {
   try {
@@ -51,6 +53,7 @@ export function useLogout() {
     onSuccess: () => {
       client.setQueryData(ME_KEY, null)
       client.removeQueries({ queryKey: [COLDSTART_KEY] })
+      client.removeQueries({ queryKey: [CATALOG_KEY] })
       void client.invalidateQueries({ queryKey: ME_KEY })
     },
   })

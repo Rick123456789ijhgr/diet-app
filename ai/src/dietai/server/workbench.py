@@ -18,7 +18,8 @@ import json
 from collections.abc import Callable, Iterator
 from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+from uuid import UUID
 
 import grpc
 
@@ -37,6 +38,7 @@ from dietai.devtools.views import (
     laplacian_heatmap,
     mask_on_small,
 )
+from dietai.domain.food import NUTRIENT_FIELDS, FoodCatalog, FoodItem, ItemKind
 from dietai.evaluation.image_names import MIN_SEQ_WIDTH, NO_CODE
 from dietai.evaluation.label import LabelTruth, compare_fields
 from dietai.preprocess import (
@@ -81,12 +83,49 @@ class WorkbenchServicer(workbench_pb2_grpc.WorkbenchServiceServicer):
         store: ImageStore,
         label: LabelServicer | None = None,
         test_split: TestSplitHashes | None = None,
+        catalog: FoodCatalog | None = None,
+        catalog_error: str = "Python 服務未設定唯讀資料庫（DATABASE_URL）",
     ) -> None:
         self._store = store
         # 上傳內容的測試集鎖定；None 時不檢查（只供測試）
         self._test_split = test_split
         # 營養標示讀取與 LabelService 共用同一個 servicer（同一個 OCR 引擎與快取）
         self._label = label
+        # 產品資料庫唯讀讀取器（模組三 Phase 5）；None 時 GetCatalogItem 回 DB_UNAVAILABLE
+        self._catalog = catalog
+        self._catalog_error = catalog_error
+
+    @unary
+    def GetCatalogItem(
+        self, request: workbench_pb2.GetCatalogItemRequest
+    ) -> workbench_pb2.GetCatalogItemResponse:
+        """以 Python 的 ``FoodCatalog.get`` 讀回單一品項，供工作台與 Go 端並排對照。"""
+        if self._catalog is None:
+            raise RpcError(grpc.StatusCode.UNAVAILABLE, "DB_UNAVAILABLE", self._catalog_error)
+        if request.kind not in ("product", "food"):
+            raise RpcError(
+                grpc.StatusCode.INVALID_ARGUMENT,
+                "INVALID_PARAMS",
+                f"未知的品項種類：{request.kind!r}（須為 product 或 food）",
+                "kind",
+            )
+        try:
+            item_id = UUID(request.id)
+        except ValueError:
+            return workbench_pb2.GetCatalogItemResponse(found=False)
+        try:
+            item = self._catalog.get(cast(ItemKind, request.kind), item_id)
+        except Exception as exc:
+            if isinstance(exc, OSError) or type(exc).__module__.startswith("psycopg"):
+                raise RpcError(
+                    grpc.StatusCode.UNAVAILABLE,
+                    "DB_UNAVAILABLE",
+                    f"Python 無法連線唯讀資料庫：{exc}",
+                ) from exc
+            raise
+        if item is None:
+            return workbench_pb2.GetCatalogItemResponse(found=False)
+        return workbench_pb2.GetCatalogItemResponse(found=True, item=_catalog_item_proto(item))
 
     @unary_on(OCR_EXECUTOR)
     def ReadLabel(self, request: workbench_pb2.ReadLabelRequest) -> workbench_pb2.ReadLabelResponse:
@@ -507,6 +546,34 @@ class WorkbenchServicer(workbench_pb2_grpc.WorkbenchServiceServicer):
         return workbench_pb2.RenderViewResponse(
             image=convert.image_ref(item), data_json=convert.dumps(item.meta or {})
         )
+
+
+def _catalog_item_proto(item: FoodItem) -> workbench_pb2.CatalogItem:
+    """``FoodItem`` → proto ``CatalogItem``；``None`` 欄位不設定，數值一律為十進位字串。"""
+    per_100_kwargs = {
+        field: str(val)
+        for field in NUTRIENT_FIELDS
+        if (val := getattr(item.per_100, field)) is not None
+    }
+    msg = workbench_pb2.CatalogItem(
+        kind=item.kind,
+        id=str(item.id),
+        name=item.name,
+        unit=item.unit,
+        per_100=workbench_pb2.CatalogPer100(**per_100_kwargs),
+        aliases=list(item.aliases),
+    )
+    if item.brand is not None:
+        msg.brand = item.brand
+    if item.category is not None:
+        msg.category = item.category
+    if item.gtin is not None:
+        msg.gtin = item.gtin
+    if item.serving_size is not None:
+        msg.serving_size = str(item.serving_size)
+    if item.per_100_source is not None:
+        msg.per_100_source = item.per_100_source
+    return msg
 
 
 def _ref(item: StoredImage) -> dict[str, Any]:

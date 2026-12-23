@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.util
 import logging
 import math
 import os
@@ -29,8 +30,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dietai.adapters.cache import FileCache
+from dietai.adapters.db import PostgresCatalog
 from dietai.adapters.ocr import CachedOcr, LockedOcr, make_engine
 from dietai.devtools.split_guard import roots_from_env
+from dietai.domain.food import FoodCatalog
 from dietai.label_parsing.ocr import OcrEngine
 from dietai.server.app import create_server
 
@@ -95,7 +98,23 @@ def ocr_from_env(env: Mapping[str, str]) -> OcrSetup:
     return OcrSetup(LockedOcr(CachedOcr(raw, FileCache(cache_dir))), raw, "")
 
 
-async def serve(listen: str, dev_tools: bool, ocr: OcrSetup) -> None:
+def catalog_from_env(env: Mapping[str, str]) -> tuple[FoodCatalog | None, str]:
+    """依 ``DATABASE_URL`` 建立唯讀食物清單；未設定或缺少 ``psycopg`` 時回傳原因，不阻擋啟動。"""
+    dsn = env.get("DATABASE_URL", "").strip()
+    if not dsn:
+        return None, "Python 服務未設定唯讀資料庫（DATABASE_URL）"
+    if importlib.util.find_spec("psycopg") is None:
+        return None, "Python 服務未安裝 psycopg（請安裝 .[db]）"
+    return PostgresCatalog(dsn), ""
+
+
+async def serve(
+    listen: str,
+    dev_tools: bool,
+    ocr: OcrSetup,
+    catalog: FoodCatalog | None = None,
+    catalog_error: str = "Python 服務未設定唯讀資料庫（DATABASE_URL）",
+) -> None:
     """建立並啟動伺服器，阻塞到伺服器終止為止。
 
     ``listen`` 為 ``host:port``；``dev_tools`` 為真時另註冊 ``WorkbenchService``
@@ -106,6 +125,8 @@ async def serve(listen: str, dev_tools: bool, ocr: OcrSetup) -> None:
         ocr=ocr.engine,
         ocr_error=ocr.error,
         test_split_roots=roots_from_env(os.environ),
+        catalog=catalog,
+        catalog_error=catalog_error,
     )
     # 不使用 TLS；預設只監聽本機回送位址，呼叫端為 Go 主伺服器（ADR 0003）
     server.add_insecure_port(listen)
@@ -127,9 +148,10 @@ def main() -> None:
     # 寧可漏開也不要誤開
     dev_tools = os.environ.get("WORKBENCH_DEV_TOOLS") == "1"
     ocr = ocr_from_env(os.environ)
+    catalog, catalog_error = catalog_from_env(os.environ)
     try:
         with contextlib.suppress(KeyboardInterrupt):
-            asyncio.run(serve(listen, dev_tools, ocr))
+            asyncio.run(serve(listen, dev_tools, ocr, catalog, catalog_error))
     finally:
         ocr.close()
 

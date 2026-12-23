@@ -100,7 +100,17 @@ export const MODULES: Module[] = [
     name: '產品資料庫',
     icon: Database,
     description: '有真值的產品資料庫，作為評測與校正的依據。',
-    tools: [],
+    tools: [
+      {
+        slug: 'catalog',
+        name: '食物清單',
+        icon: Database,
+        description:
+          '搜尋包裝產品與食藥署食物、檢視每 100 營養值與缺值、新增手動別名，並對照 Python 唯讀檢視表的結果（需登入）。',
+        stage: 5,
+        ready: true,
+      },
+    ],
   },
   {
     id: 'm4',

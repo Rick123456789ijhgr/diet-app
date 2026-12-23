@@ -28,6 +28,25 @@ export function storageEnvFrom(get) {
 }
 
 /**
+ * 由設定值推導 Python 唯讀連線（DATABASE_URL）。
+ * 只使用 AI_DATABASE_URL 或唯讀帳號（AI_DB_USER／AI_DB_PASSWORD），絕不把寫入帳號 POSTGRES_USER 交給 Python（規則 2）。
+ */
+export function aiStorageEnvFrom(get) {
+  const db = get('AI_DATABASE_URL')
+  if (db) return { DATABASE_URL: db }
+  if (get('AI_DB_USER') && get('POSTGRES_DB')) {
+    const user = encodeURIComponent(get('AI_DB_USER'))
+    const password = encodeURIComponent(get('AI_DB_PASSWORD') ?? '')
+    const host = get('PGHOST') || 'localhost'
+    const port = get('PGPORT') || '5432'
+    return {
+      DATABASE_URL: `postgres://${user}:${password}@${host}:${port}/${get('POSTGRES_DB')}?sslmode=disable`,
+    }
+  }
+  return {}
+}
+
+/**
  * 前端套件的安裝狀態：'missing-lock'（沒有 package-lock.json）、'up-to-date'、'stale'（需要 npm ci）。
  * npm 安裝完會寫入 node_modules/.package-lock.json；比 package-lock.json 舊代表套件有更新。
  * fs 傳入 { existsSync, statSync }，測試時可替換。

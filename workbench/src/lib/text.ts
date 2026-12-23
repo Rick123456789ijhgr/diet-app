@@ -62,6 +62,10 @@ export const ERROR_TEXT: Record<string, string> = {
   TOO_MANY_ATTEMPTS: '登入失敗次數過多，請 15 分鐘後再試',
   INVALID_DRAFT: '輸入的欄位不合法',
   UNSUPPORTED_IMAGE: '不支援的影像格式（請用 JPEG 或 PNG）',
+  // 產品資料庫（模組三 Phase 5）
+  ALIAS_EXISTS: '這個品項已經有相同的別名',
+  INVALID_ALIAS: '別名不可為空',
+  AI_NOT_DEV_MODE: 'Python 服務未以開發模式啟動（WORKBENCH_DEV_TOOLS=1）',
 }
 
 /** 條碼逐步升級的各階（Rung）。 */
@@ -156,6 +160,19 @@ export const STATUS_TEXT: Record<string, string> = {
   draft: '草稿',
   confirmed: '已確認',
   rejected: '已退回',
+}
+
+/** 產品資料庫品項種類（CatalogItemKind）。 */
+export const CATALOG_KIND_TEXT: Record<string, string> = {
+  product: '包裝產品',
+  food: '食藥署食物',
+}
+
+/** 產品資料庫每 100 數值來源（CatalogPer100Source）。 */
+export const PER_100_SOURCE_TEXT: Record<string, string> = {
+  label: '標示每 100',
+  derived_from_serving: '由每份換算',
+  fda_tw: '食藥署資料',
 }
 
 /** 營養素（Nutrients 的欄位）與單位。 */
@@ -278,3 +295,5 @@ export const unitText = (u: string) => UNIT_TEXT[u] ?? u
 export const ruleText = (r: string) => RULE_TEXT[r] ?? r
 export const labelFieldText = (f: string) => LABEL_FIELD_TEXT[f] ?? f
 export const labelColumnText = (c: string) => LABEL_COLUMN_TEXT[c] ?? c
+export const catalogKindText = (k: string) => CATALOG_KIND_TEXT[k] ?? k
+export const per100SourceText = (s: string) => PER_100_SOURCE_TEXT[s] ?? s

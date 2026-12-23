@@ -35,6 +35,7 @@ type fakeAI struct {
 	label       func(*dietaiv1.PreprocessLabelRequest) (*dietaiv1.PreprocessLabelResponse, error)
 	food        func(*dietaiv1.PreprocessFoodRequest) (*dietaiv1.PreprocessFoodResponse, error)
 	readLabel   func(*dietaiv1.ReadLabelRequest) (*dietaiv1.ReadLabelResponse, error)
+	catalogItem func(*dietaiv1.GetCatalogItemRequest) (*dietaiv1.GetCatalogItemResponse, error)
 	schemasJSON string
 }
 
@@ -44,6 +45,10 @@ func (f *fakeAI) CheckQuality(_ context.Context, r *dietaiv1.CheckQualityRequest
 
 func (f *fakeAI) ReadLabel(_ context.Context, r *dietaiv1.ReadLabelRequest, _ ...grpc.CallOption) (*dietaiv1.ReadLabelResponse, error) {
 	return f.readLabel(r)
+}
+
+func (f *fakeAI) GetCatalogItem(_ context.Context, r *dietaiv1.GetCatalogItemRequest, _ ...grpc.CallOption) (*dietaiv1.GetCatalogItemResponse, error) {
+	return f.catalogItem(r)
 }
 
 func (f *fakeAI) PutImage(_ context.Context, r *dietaiv1.PutImageRequest, _ ...grpc.CallOption) (*dietaiv1.PutImageResponse, error) {

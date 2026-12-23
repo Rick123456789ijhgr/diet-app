@@ -39,6 +39,13 @@ export type ConfirmRequest = Schemas['ConfirmRequest']
 export type ConfirmProblem = Schemas['ConfirmProblem']
 export type ConflictError = Schemas['ConflictError']
 export type NutritionIssue = Schemas['NutritionIssue']
+// 產品資料庫檢視（模組三 Phase 5）
+export type CatalogItemKind = Schemas['CatalogItemKind']
+export type CatalogPer100Source = Schemas['CatalogPer100Source']
+export type CatalogPer100 = Schemas['CatalogPer100']
+export type CatalogItem = Schemas['CatalogItem']
+export type CatalogSearchResponse = Schemas['CatalogSearchResponse']
+export type PythonCatalogItemResponse = Schemas['PythonCatalogItemResponse']
 /** 設定覆寫的值：表單欄位為數字或布林；序列欄位（例如 LadderConfig.rungs）為陣列 */
 export type OverrideValue = number | boolean | string | (string | number)[]
 /** 設定覆寫：只含與預設值不同的欄位（見 lib/config.ts），原樣以 JSON 送給後端 */

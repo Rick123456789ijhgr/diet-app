@@ -176,11 +176,31 @@ func isZero(v string) bool {
 	return true
 }
 
+// SearchFilter 是搜尋品項的條件；Kind 空字串表示全部種類，Query 空字串表示列出前 Limit 筆。
+type SearchFilter struct {
+	Query string
+	Kind  ItemKind // 空字串、KindProduct 或 KindFood
+	Limit int      // <= 0 時由 Service 設預設 50，上限 200
+}
+
+// SearchResult 是搜尋品項的結果。
+type SearchResult struct {
+	Items []Item
+	Total int
+}
+
+const (
+	defaultSearchLimit = 50
+	maxSearchLimit     = 200
+)
+
 // ItemRepository 讀取品項與寫入別名；正式實作在 internal/pgstore（DB.Items）。
 // 開發與測試用 MemoryItems。
 type ItemRepository interface {
 	// Item 回傳目前有效的品項；找不到時回傳 ErrNotFound。
 	Item(ctx context.Context, ref ItemRef) (Item, error)
+	// Search 依關鍵字與種類搜尋目前有效的品項；normalizedQuery 為 NormalizeAlias(filter.Query)。
+	Search(ctx context.Context, filter SearchFilter, normalizedQuery string) (SearchResult, error)
 	// AddAlias 為目前有效的品項新增一筆手動別名（source = 'manual'）。
 	// 找不到品項（含已被取代的食物）時回傳 ErrNotFound；同一品項已有相同的 normalized 時回傳 ErrAliasExists。
 	// by 為建立者使用者 UUID，空字串表示無指定建立者（NULL）。
@@ -212,6 +232,37 @@ func (s *ItemService) Item(ctx context.Context, ref ItemRef) (Item, error) {
 		return Item{}, fmt.Errorf("product: 品項 %s %s: %w", ref.Kind, ref.ID, err)
 	}
 	return it, nil
+}
+
+// Search 依名稱、品牌、條碼、分類或別名搜尋目前有效的品項。
+//
+// filter.Kind 非空且不是 product／food 時回傳 INVALID_PARAMS；Limit 落在 1–200（預設 50）。
+// 每筆結果都會整理十進位字串並以 Item.Validate 檢查。
+func (s *ItemService) Search(ctx context.Context, filter SearchFilter) (SearchResult, error) {
+	if filter.Kind != "" && filter.Kind != KindProduct && filter.Kind != KindFood {
+		return SearchResult{}, &CodedError{
+			Code:    "INVALID_PARAMS",
+			Field:   "kind",
+			Message: fmt.Sprintf("未知的品項種類 %q（須為 product 或 food）", filter.Kind),
+		}
+	}
+	filter.Query = strings.TrimSpace(filter.Query)
+	switch {
+	case filter.Limit <= 0:
+		filter.Limit = defaultSearchLimit
+	case filter.Limit > maxSearchLimit:
+		filter.Limit = maxSearchLimit
+	}
+	res, err := s.repo.Search(ctx, filter, NormalizeAlias(filter.Query))
+	if err != nil {
+		return SearchResult{}, fmt.Errorf("product: 搜尋品項: %w", err)
+	}
+	for i := range res.Items {
+		if err := canonicalizeItem(&res.Items[i]); err != nil {
+			return SearchResult{}, fmt.Errorf("product: 品項 %s %s: %w", res.Items[i].Ref.Kind, res.Items[i].Ref.ID, err)
+		}
+	}
+	return res, nil
 }
 
 // AddAlias 為品項新增手動別名，並以 NormalizeAlias 計算正規化值。

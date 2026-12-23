@@ -13,6 +13,7 @@ import (
 	"github.com/your-org/diet-app/api/internal/coldstart"
 	"github.com/your-org/diet-app/api/internal/platform/aiclient"
 	"github.com/your-org/diet-app/api/internal/platform/requestid"
+	"github.com/your-org/diet-app/api/internal/product"
 )
 
 // Error 是回給前端的錯誤：Code 為英文代碼（前端對應中文），Field 為出錯的欄位名稱。
@@ -177,6 +178,16 @@ func domainError(err error) *Error {
 		return &Error{http.StatusConflict, "SUBMISSION_CLOSED", err.Error(), ""}
 	case errors.Is(err, coldstart.ErrStale):
 		return &Error{http.StatusPreconditionFailed, "PRECONDITION_FAILED", err.Error(), ""}
+	case errors.Is(err, product.ErrNotFound):
+		return &Error{http.StatusNotFound, "NOT_FOUND", "找不到這個品項", ""}
+	}
+	var prodErr *product.CodedError
+	if errors.As(err, &prodErr) {
+		status := http.StatusBadRequest
+		if prodErr.Code == "ALIAS_EXISTS" {
+			status = http.StatusConflict
+		}
+		return &Error{status, prodErr.Code, prodErr.Message, prodErr.Field}
 	}
 	// 欄位驗證錯誤：代碼與欄位由 coldstart 決定，只有檔案過大另外對應 413
 	var invalid *coldstart.InvalidError
