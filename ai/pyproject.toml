@@ -28,7 +28,9 @@ grpc = [
   "grpcio-status>=1.84",
   "protobuf>=7.36.2",
 ]
-server = ["dietai[grpc]", "psycopg[binary]>=3.1", "pgvector", "minio"]
+# PostgreSQL 唯讀連線（dietai.adapters.db.PostgresCatalog）；版本鎖定。
+db = ["psycopg[binary]==3.3.10"]
+server = ["dietai[grpc,db]", "pgvector", "minio"]
 dev = [
   "pytest==9.1.1",
   "ruff==0.16.10",
@@ -45,7 +47,10 @@ packages = ["src/dietai"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
-markers = ["slow: 效能基準等較慢的測試（CI 以 -m 'not slow' 略過）"]
+markers = [
+  "slow: 效能基準等較慢的測試（CI 以 -m 'not slow' 略過）",
+  "postgres: 需要 PostgreSQL 的整合測試（由 TEST_DATABASE_URL 提供，CI 執行）",
+]
 
 [tool.ruff]
 line-length = 100
