@@ -48,7 +48,9 @@ jobs:
               - 'ai/**'
               - 'proto/**'
               - 'research/**'
-              # 改 CI 設定時也跑一次，才驗證得到 ai 工作的步驟（如安裝 libzbar0）
+              - 'db/**'
+              - 'deploy/init-ai-reader.sql'
+              # 改 CI 設定時也跑一次，才驗證得到 ai 工作的步驟（如安裝 libzbar0、Postgres 整合測試）
               - '.github/workflows/ci.yml'
             app:
               - 'app/**'
@@ -115,6 +117,19 @@ jobs:
     defaults:
       run:
         working-directory: ai
+    # 資料庫整合測試（tests/adapters/test_db_catalog.py）：每次建立暫時資料庫並套用 db/migrations
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://test:test@localhost:5432/test?sslmode=disable
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -131,8 +146,8 @@ jobs:
             sleep 10
           done
           exit 1
-      # preprocess 測試需要 OpenCV（vision），gRPC 服務測試需要 grpc
-      - run: pip install -e ".[dev,vision,grpc]"
+      # preprocess 測試需要 OpenCV（vision），gRPC 服務測試需要 grpc，PostgresCatalog 整合測試需要 db
+      - run: pip install -e ".[dev,vision,grpc,db]"
       # research/ 只呼叫 dietai，一併檢查（設定沿用 ai/pyproject.toml，見 research/ruff.toml）
       - run: ruff check . ../research
       - run: ruff format --check . ../research

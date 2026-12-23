@@ -32,10 +32,10 @@ down:
 db-up:
 	docker compose -f deploy/docker-compose.yml --env-file .env up -d db minio migrate init-ai-reader
 
-# 建立 ai/.venv 並安裝開發所需套件（含工作台、gRPC 服務與 Tesseract OCR 的 pytesseract）
+# 建立 ai/.venv 並安裝開發所需套件（含工作台、gRPC 服務、Tesseract OCR 的 pytesseract 與資料庫唯讀連線）
 setup:
 	cd ai && python -m venv .venv
-	cd ai && "$(VENV_BIN)/python" -m pip install -e ".[dev,vision,grpc,ocr]"
+	cd ai && "$(VENV_BIN)/python" -m pip install -e ".[dev,vision,grpc,ocr,db]"
 
 # PaddleOCR 的獨立環境 ai/.venv-paddle（與專案的 OpenCV 版本衝突，見 ai/requirements-paddle.txt）
 setup-paddle:
