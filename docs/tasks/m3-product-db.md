@@ -1,6 +1,6 @@
 # 任務書：模組三「產品資料庫」實作
 
-> 狀態：Phase 0（#152）、Phase 1（#149、#150）、Phase 2（#153）、Phase 3（食藥署資料匯入）、Phase 4（#154）、Phase 5（#155、#156）全部完成；第 10 節與 12.5 節已決議
+> 狀態：Phase 0（#152）、Phase 1（#149、#150）、Phase 2（#153）、Phase 3（#157）、Phase 4（#154）、Phase 5（#155、#156）全部完成；第 10 節與 12.5 節已決議
 > 對應：`docs/module-map.md` 模組三那行、ADR 0001（Go 唯一寫入者、Python 只讀 view）、`docs/tasks/workbench-react.md` 2.6 節（冷啟動資料表）
 > 使用方式：每次只交給 AI 工具一個 Phase；Phase 較大時拆成數個小 PR（依賴前一個的疊在它的分支上）。
 > **規劃書 6.1、9.2 不在 repo 中**：本任務書的資料表與冷啟動時一樣先依草稿設計；請提供這兩節，或確認「先依本草稿、差異之後以新的 migration 補上」。
@@ -244,7 +244,7 @@ go run ./cmd/fdaimport --file <下載的檔案> --version <資料版本>
 
 - **發票品項對應產品**：模組二 Phase 3（電子發票解析）完成後。需要發票儲存的資料表與品名比對規則；別名表在這裡會用到。
 - **價格**：由發票取得，需要新的資料表。
-- **Open Food Facts**：需要 `products.source` 新增來源與 migration；數值只當候選，不寫入 `nutrition_facts`（模組二任務書 9.1 節）。
+- **Open Food Facts（暫不使用，2026-12-24 決議）**：若未來啟用，需要 `products.source` 新增來源與 migration；數值只當候選，不寫入 `nutrition_facts`（模組二任務書 9.1 節）。
 - **向量檢索**：`000001` 已啟用 `vector`。第一版的品項數量可在記憶體中以文字比對；比對效果不夠時再開 migration 加向量欄位（向量由 Python 以現成模型計算、經 gRPC 回傳，由 Go 寫入；規則 2、5）。
 - **使用者修正回流成別名**：APP 上線、`diary` 完成後，使用者把 LLM 的辨識結果改成某個品項時，是否自動加入別名（需要審核機制）。
 - **營養計算的數值型別**：`internal/nutrition` 目前用 `float64`，`product` 用十進位字串；兩者的轉換點與捨入規則由模組五決定。
@@ -293,7 +293,8 @@ go run ./cmd/fdaimport --file <下載的檔案> --version <資料版本>
 ### 12.2 暫緩事項（2026-12-22，Hsu0930）
 
 - **電子發票**：模組二 Phase 3 與本任務書第 9 節的「發票品項對應產品」、「價格」維持暫停。
-- **食藥署資料**：已於 2026-12-24 決議並完成 Phase 3（見 12.5、12.9 節）。
+- **Open Food Facts**：暫不使用（2026-12-24 決議，模組二與模組三任務書同步標註）。
+- **食藥署資料**：已於 2026-12-24 決議並完成 Phase 3（#157，見 12.5、12.9 節）。
 
 ### 12.3 Phase 0 的 migration 怎麼建（2026-12-22，Hsu0930：採 A，由 AI 起草、Rick 審核）
 
@@ -368,7 +369,7 @@ migration 須由人主導（`db/CLAUDE.md`）：由 Hsu0930 指示 AI 起草 `00
 - Python 端由 `catalog_from_env` 依 `DATABASE_URL` 建立 `PostgresCatalog`（未設定或無 `psycopg` 時不阻擋服務啟動，只有 `GetCatalogItem` 回 `DB_UNAVAILABLE`）；`workbench/scripts/dev.mjs` 只把唯讀帳號 `AI_DB_USER` 推導給 Python，不回退到寫入帳號 `POSTGRES_USER`。
 - Go 端 `product.ItemService.Search`／`pgstore` 依品名、品牌、分類、條碼與正規化別名搜尋（逃脫 LIKE 萬用字元），`workbench` 轉接 4 條路由與 Python 對照；前端於「模組三 → 食物清單」（`/m3/catalog`）提供搜尋、詳情、新增別名與 Go／Python 並排比對。
 
-### 12.9 Phase 3（2026-12-24）
+### 12.9 Phase 3（2026-12-24；#157）
 
 - `api/internal/product/fda/` 提供純解析 `Parse(io.Reader)` 與檔案入口 `ParseFile`（支援 `.csv` 與食藥署下載的 `.zip`，並計算原始檔 SHA-256）；資料來源、授權、欄位與非數值寫法規則記錄於 `fda/doc.go`。
 - 依 12.5 節決議採「修正熱量」、保留「樣品平均值」；「反式脂肪」由 `mg` 以純字串十進位換算成 `g`（`÷ 1000`，不經 `float64`、不捨入）；明確缺值存 `NULL`、「未檢出／微量」存 `0`、未列寫法記錄 `Warning` 並存 `NULL`。
