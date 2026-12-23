@@ -1,0 +1,104 @@
+// Command fdaimport 匯入衛福部食藥署「食品營養成分資料集（8543）」到 PostgreSQL 的 foods 與 food_aliases。
+//
+// 用法（在 api/ 下執行，需設定 DATABASE_URL；--dry-run 只解析與印出摘要，不連資料庫）：
+//
+//	go run ./cmd/fdaimport --file <下載的 .csv 或 .zip> --version <資料版本，例如 2026-10-05>
+//	go run ./cmd/fdaimport --file <下載的 .csv 或 .zip> --version 2026-10-05 --dry-run
+//
+// 原始檔案不進 git（任務書 docs/tasks/m3-product-db.md M3-D1）；匯入摘要會印出檔案 SHA-256、
+// 筆數、新增／取代／略過與警告數。
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/your-org/diet-app/api/internal/pgstore"
+	"github.com/your-org/diet-app/api/internal/product/fda"
+)
+
+const maxPrintedWarnings = 20
+
+func main() {
+	if err := run(os.Args[1:], os.Getenv, openPGStore, os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "錯誤：", err)
+		os.Exit(1)
+	}
+}
+
+type storeOpener func(ctx context.Context, dsn string) (fda.Store, func(), error)
+
+func openPGStore(ctx context.Context, dsn string) (fda.Store, func(), error) {
+	db, err := pgstore.Open(ctx, dsn)
+	if err != nil {
+		return nil, nil, err
+	}
+	return db, db.Close, nil
+}
+
+func run(args []string, getenv func(string) string, openStore storeOpener, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("fdaimport", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	filePath := fs.String("file", "", "食藥署資料檔路徑（支援 .csv 或 .zip）")
+	version := fs.String("version", "", "資料版本（例如原檔日期 2026-10-05）")
+	dryRun := fs.Bool("dry-run", false, "只解析並印出 SHA-256 與摘要，不寫入資料庫")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*filePath) == "" || strings.TrimSpace(*version) == "" {
+		return errors.New("用法：fdaimport --file <檔案路徑> --version <資料版本> [--dry-run]")
+	}
+
+	parsed, err := fda.ParseFile(*filePath)
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintf(stdout, "檔案：%s\n", *filePath)
+	if parsed.Entry != "" {
+		fmt.Fprintf(stdout, "ZIP 內檔：%s\n", parsed.Entry)
+	}
+	fmt.Fprintf(stdout, "SHA-256：%s\n", parsed.SHA256)
+	fmt.Fprintf(stdout, "版本：%s\n", strings.TrimSpace(*version))
+	fmt.Fprintf(stdout, "解析食物筆數：%d（警告：%d）\n", len(parsed.Foods), len(parsed.Warnings))
+
+	for i, w := range parsed.Warnings {
+		if i >= maxPrintedWarnings {
+			fmt.Fprintf(stderr, "…其餘 %d 筆警告已省略\n", len(parsed.Warnings)-maxPrintedWarnings)
+			break
+		}
+		fmt.Fprintf(stderr, "警告：%s\n", w.String())
+	}
+
+	if *dryRun {
+		fmt.Fprintln(stdout, "乾跑模式（--dry-run）：未寫入資料庫")
+		return nil
+	}
+
+	dsn := strings.TrimSpace(getenv("DATABASE_URL"))
+	if dsn == "" {
+		return errors.New("請設定 DATABASE_URL（或加上 --dry-run 只驗證檔案）")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	store, closeStore, err := openStore(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer closeStore()
+
+	report, err := store.ImportFDAFoods(ctx, *version, parsed.Foods)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "匯入完成：新增 %d、取代 %d、略過 %d、寫入別名 %d、警告 %d\n",
+		report.Inserted, report.Superseded, report.Skipped, report.AliasesAdded, len(parsed.Warnings))
+	return nil
+}

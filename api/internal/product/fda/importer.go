@@ -1,0 +1,118 @@
+package fda
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Store 負責把解析後的食藥署食物與俗名別名寫入資料庫；正式實作在 internal/pgstore。
+type Store interface {
+	// ImportFDAFoods 以單一交易寫入指定版本的食藥署食物：
+	//   - 同 source_code ＋ 同 version 已存在且有效：略過（冪等重跑，不重複寫入）。
+	//   - 同 source_code 已有舊版有效列：舊列填 superseded_at，新增新版列，並將舊列別名複製到新列。
+	//   - 首次出現的 source_code：直接新增列與俗名別名（source = 'fda_common_name'）。
+	ImportFDAFoods(ctx context.Context, version string, foods []Food) (ImportReport, error)
+}
+
+// ImportReport 是寫入資料庫後的統計摘要。
+type ImportReport struct {
+	Inserted     int // 首次新增的食物數
+	Superseded   int // 取代舊版的食物數
+	Skipped      int // 同版本已存在而略過的食物數
+	AliasesAdded int // 本次實際寫入 food_aliases 的筆數（含複製自舊版的別名）
+}
+
+// FileResult 是讀取並解析本機檔案（支援 .csv 與 .zip）的結果。
+type FileResult struct {
+	SHA256   string // 原始檔案（未解壓縮前）的 SHA-256 十六進位小寫
+	Entry    string // 若輸入是 .zip，記錄內部讀取的 CSV 檔名；直接讀 .csv 時為空
+	Foods    []Food
+	Warnings []Warning
+}
+
+// ParseFile 計算本機檔案的 SHA-256 並以 Parse 解析內容；支援直接傳入 .csv 或食藥署下載的 .zip。
+func ParseFile(path string) (FileResult, error) {
+	sum, err := hashFile(path)
+	if err != nil {
+		return FileResult{}, err
+	}
+	if strings.EqualFold(filepath.Ext(path), ".zip") {
+		return parseZipFile(path, sum)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return FileResult{}, fmt.Errorf("fda: 開啟檔案 %s: %w", path, err)
+	}
+	defer f.Close()
+	foods, warnings, err := Parse(f)
+	if err != nil {
+		return FileResult{}, err
+	}
+	return FileResult{SHA256: sum, Foods: foods, Warnings: warnings}, nil
+}
+
+func hashFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("fda: 開啟檔案 %s: %w", path, err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("fda: 計算 SHA-256: %w", err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func parseZipFile(path, sum string) (FileResult, error) {
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return FileResult{}, fmt.Errorf("fda: 開啟 ZIP 檔 %s: %w", path, err)
+	}
+	defer zr.Close()
+
+	var csvFiles []*zip.File
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		if strings.EqualFold(filepath.Ext(f.Name), ".csv") {
+			csvFiles = append(csvFiles, f)
+		}
+	}
+	if len(csvFiles) == 0 {
+		return FileResult{}, errors.New("fda: ZIP 檔內找不到任何 .csv 檔案")
+	}
+	if len(csvFiles) > 1 {
+		names := make([]string, len(csvFiles))
+		for i, f := range csvFiles {
+			names[i] = f.Name
+		}
+		return FileResult{}, fmt.Errorf("fda: ZIP 檔內有多個 .csv（%s），請先解壓後指定單一檔案", strings.Join(names, "、"))
+	}
+
+	rc, err := csvFiles[0].Open()
+	if err != nil {
+		return FileResult{}, fmt.Errorf("fda: 讀取 ZIP 內的 %s: %w", csvFiles[0].Name, err)
+	}
+	defer rc.Close()
+
+	foods, warnings, err := Parse(rc)
+	if err != nil {
+		return FileResult{}, err
+	}
+	return FileResult{
+		SHA256:   sum,
+		Entry:    csvFiles[0].Name,
+		Foods:    foods,
+		Warnings: warnings,
+	}, nil
+}

@@ -6,4 +6,6 @@
 //     正式實作在 internal/pgstore（DB.Items）；開發與單元測試用 MemoryItems（可讀 Python 的示範資料 JSON）。
 //   - NormalizeAlias：品名別名正規化，與 Python 的 dietai.domain.food.normalize_alias 共用測試向量
 //     （testdata/food_alias_normalize.json）。
+//   - product/fda：食藥署食品營養成分資料集（8543）的純解析套件與 Store 介面（Phase 3），
+//     由 internal/pgstore 實作寫入、cmd/fdaimport 提供命令列匯入。
 package product
