@@ -390,7 +390,7 @@ class CatalogPer100(_message.Message):
     def __init__(self, energy_kcal: _Optional[str] = ..., protein_g: _Optional[str] = ..., fat_g: _Optional[str] = ..., saturated_fat_g: _Optional[str] = ..., trans_fat_g: _Optional[str] = ..., carbohydrate_g: _Optional[str] = ..., sugar_g: _Optional[str] = ..., sodium_mg: _Optional[str] = ...) -> None: ...
 
 class CatalogItem(_message.Message):
-    __slots__ = ("kind", "id", "name", "brand", "category", "gtin", "unit", "serving_size", "per_100", "per_100_source", "aliases")
+    __slots__ = ("kind", "id", "name", "brand", "category", "gtin", "unit", "serving_size", "per_100", "per_100_source", "aliases", "name_en", "refuse_rate", "data_category")
     KIND_FIELD_NUMBER: _ClassVar[int]
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
@@ -402,6 +402,9 @@ class CatalogItem(_message.Message):
     PER_100_FIELD_NUMBER: _ClassVar[int]
     PER_100_SOURCE_FIELD_NUMBER: _ClassVar[int]
     ALIASES_FIELD_NUMBER: _ClassVar[int]
+    NAME_EN_FIELD_NUMBER: _ClassVar[int]
+    REFUSE_RATE_FIELD_NUMBER: _ClassVar[int]
+    DATA_CATEGORY_FIELD_NUMBER: _ClassVar[int]
     kind: str
     id: str
     name: str
@@ -413,7 +416,10 @@ class CatalogItem(_message.Message):
     per_100: CatalogPer100
     per_100_source: str
     aliases: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, kind: _Optional[str] = ..., id: _Optional[str] = ..., name: _Optional[str] = ..., brand: _Optional[str] = ..., category: _Optional[str] = ..., gtin: _Optional[str] = ..., unit: _Optional[str] = ..., serving_size: _Optional[str] = ..., per_100: _Optional[_Union[CatalogPer100, _Mapping]] = ..., per_100_source: _Optional[str] = ..., aliases: _Optional[_Iterable[str]] = ...) -> None: ...
+    name_en: str
+    refuse_rate: str
+    data_category: str
+    def __init__(self, kind: _Optional[str] = ..., id: _Optional[str] = ..., name: _Optional[str] = ..., brand: _Optional[str] = ..., category: _Optional[str] = ..., gtin: _Optional[str] = ..., unit: _Optional[str] = ..., serving_size: _Optional[str] = ..., per_100: _Optional[_Union[CatalogPer100, _Mapping]] = ..., per_100_source: _Optional[str] = ..., aliases: _Optional[_Iterable[str]] = ..., name_en: _Optional[str] = ..., refuse_rate: _Optional[str] = ..., data_category: _Optional[str] = ...) -> None: ...
 
 class GetCatalogItemResponse(_message.Message):
     __slots__ = ("found", "item")

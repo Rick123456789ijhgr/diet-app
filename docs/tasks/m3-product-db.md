@@ -376,6 +376,13 @@ migration 須由人主導（`db/CLAUDE.md`）：由 Hsu0930 指示 AI 起草 `00
 - `pgstore.DB.ImportFDAFoods` 以單一交易寫入 `foods` 與 `food_aliases`（`source = 'fda_common_name'`）：同版重跑冪等略過、新版先將舊列填 `superseded_at` 再把舊列別名（含 `manual` 別名與 `created_by`）複製到新列、拒絕重複匯入已被取代的舊版，並於 CI 的 Postgres 16 驗證。
 - `api/cmd/fdaimport` 提供 `--file`、`--version` 與 `--dry-run`，輸出檔案 SHA-256 與匯入摘要。
 
+### 12.10 設計審查補強 1–6（2026-12-24，Rick 同意）
+
+- **版本格式與防倒退（第 1、2 點）**：`fda.ValidateVersion` 強制 `--version` 為合法 `YYYY-MM-DD` 日期；`pgstore.DB.ImportFDAFoods` 於交易開頭檢查現有有效食藥署最高版本，拒絕任何較舊版本寫入。
+- **資料類別與開放欄位（第 3、6 點）**：新增 migration `000004_food_catalog_fields`，為 `foods` 新增 `data_category`（`sample_basic`／`sample_average`），並以 `CREATE OR REPLACE VIEW` 在 `ai_food_items_v1` 尾端開放 `name_en`、`refuse_rate`、`data_category`；Go `product.Item`、Python `FoodItem`／`PostgresCatalog`、gRPC `CatalogItem` 與工作台頁面同步支援並核對一致性。
+- **新版下架未出現食物（第 4 點）**：`fda.ImportOptions.RetireMissing` 與 `cmd/fdaimport --retire-missing` 可將未出現在完整新版檔案中的較舊有效食物標記 `superseded_at`（空清單拒絕啟用）。
+- **手動別名刪除（第 5 點）**：`openapi/workbench.yaml` 新增 `DELETE /workbench/v1/catalog/items/{kind}/{item_id}/aliases?alias=...` 並在 `CatalogItem` 提供 `manual_aliases`；僅允許刪除 `source = 'manual'` 的手動別名，食藥署匯入俗名回 `409 ALIAS_NOT_MANUAL`，工作台僅於手動別名顯示刪除按鈕。
+
 ---
 
 ## 13. 完成定義（每個 Phase 都適用）

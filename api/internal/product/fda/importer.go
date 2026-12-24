@@ -11,15 +11,39 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+// ValidateVersion 驗證食藥署資料版本是否為嚴格的 YYYY-MM-DD 合法日期（例如 2026-10-05）。
+// 固定格式讓資料庫與匯入程式可直接以字典序比較版本新舊，防止誤匯舊版覆蓋新版。
+func ValidateVersion(version string) (string, error) {
+	v := strings.TrimSpace(version)
+	if len(v) != 10 {
+		return "", fmt.Errorf("fda: 資料版本 %q 格式須為 YYYY-MM-DD（例如 2026-10-05）", version)
+	}
+	t, err := time.Parse("2006-01-02", v)
+	if err != nil || t.Format("2006-01-02") != v {
+		return "", fmt.Errorf("fda: 資料版本 %q 不是合法的 YYYY-MM-DD 日期", version)
+	}
+	return v, nil
+}
+
+// ImportOptions 控制食藥署資料匯入行為。
+type ImportOptions struct {
+	// RetireMissing 為 true 時，將資料庫中未出現在本次新檔內的舊版有效食藥署食物標記失效（superseded_at）。
+	// 匯入完整的食藥署新版檔案時建議開啟；只匯入部分測試資料時維持 false。
+	RetireMissing bool
+}
 
 // Store 負責把解析後的食藥署食物與俗名別名寫入資料庫；正式實作在 internal/pgstore。
 type Store interface {
-	// ImportFDAFoods 以單一交易寫入指定版本的食藥署食物：
+	// ImportFDAFoods 以單一交易寫入指定版本（須通過 ValidateVersion）的食藥署食物：
+	//   - 若 version 早於資料庫現有的有效版本，拒絕匯入並回傳錯誤。
 	//   - 同 source_code ＋ 同 version 已存在且有效：略過（冪等重跑，不重複寫入）。
 	//   - 同 source_code 已有舊版有效列：舊列填 superseded_at，新增新版列，並將舊列別名複製到新列。
 	//   - 首次出現的 source_code：直接新增列與俗名別名（source = 'fda_common_name'）。
-	ImportFDAFoods(ctx context.Context, version string, foods []Food) (ImportReport, error)
+	//   - opts.RetireMissing 為 true 時，未出現在本次檔案內的較舊有效列一併標記 superseded_at。
+	ImportFDAFoods(ctx context.Context, version string, foods []Food, opts ImportOptions) (ImportReport, error)
 }
 
 // ImportReport 是寫入資料庫後的統計摘要。
@@ -27,6 +51,7 @@ type ImportReport struct {
 	Inserted     int // 首次新增的食物數
 	Superseded   int // 取代舊版的食物數
 	Skipped      int // 同版本已存在而略過的食物數
+	Retired      int // 因未出現在新版檔案而被標記下架的舊版食物數
 	AliasesAdded int // 本次實際寫入 food_aliases 的筆數（含複製自舊版的別名）
 }
 

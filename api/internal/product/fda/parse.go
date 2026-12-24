@@ -23,7 +23,7 @@ const (
 // 選填字串與營養素皆以空字串表示缺值（寫入資料庫為 NULL，不是 "0"）。
 type Food struct {
 	SourceCode   string
-	DataCategory string
+	DataCategory product.FoodDataCategory
 	Name         string
 	NameEn       string
 	Category     string
@@ -185,10 +185,11 @@ func Parse(r io.Reader) ([]Food, []Warning, error) {
 
 		b, ok := builders[code]
 		if !ok {
+			dataCat, catWarn := parseDataCategory(rec[idx[colDataCategory]])
 			b = &foodBuilder{
 				food: Food{
 					SourceCode:   code,
-					DataCategory: strings.TrimSpace(rec[idx[colDataCategory]]),
+					DataCategory: dataCat,
 					Name:         name,
 					NameEn:       strings.TrimSpace(rec[idx[colNameEn]]),
 					Category:     strings.TrimSpace(rec[idx[colCategory]]),
@@ -200,12 +201,12 @@ func Parse(r io.Reader) ([]Food, []Warning, error) {
 			builders[code] = b
 			order = append(order, code)
 
-			if b.food.DataCategory != "" && b.food.DataCategory != "樣品基本資料" && b.food.DataCategory != "樣品平均值" {
+			if catWarn != "" {
 				warnings = append(warnings, Warning{
 					Line:       line,
 					SourceCode: code,
 					Field:      colDataCategory,
-					Message:    fmt.Sprintf("未列出的資料類別 %q，仍照常匯入", b.food.DataCategory),
+					Message:    catWarn,
 				})
 			}
 		} else {
@@ -220,7 +221,11 @@ func Parse(r io.Reader) ([]Food, []Warning, error) {
 			fillIfEmpty(&b.food.NameEn, strings.TrimSpace(rec[idx[colNameEn]]))
 			fillIfEmpty(&b.food.Category, strings.TrimSpace(rec[idx[colCategory]]))
 			fillIfEmpty(&b.food.Description, strings.TrimSpace(rec[idx[colDescription]]))
-			fillIfEmpty(&b.food.DataCategory, strings.TrimSpace(rec[idx[colDataCategory]]))
+			if b.food.DataCategory == "" {
+				if dataCat, _ := parseDataCategory(rec[idx[colDataCategory]]); dataCat != "" {
+					b.food.DataCategory = dataCat
+				}
+			}
 		}
 
 		// 俗名（多列會重複出現，以 NormalizeAlias 去重保序）
@@ -335,6 +340,19 @@ func mapHeaders(header []string) (map[string]int, error) {
 func fillIfEmpty(dst *string, v string) {
 	if *dst == "" && v != "" {
 		*dst = v
+	}
+}
+
+func parseDataCategory(raw string) (product.FoodDataCategory, string) {
+	switch strings.TrimSpace(raw) {
+	case "":
+		return "", ""
+	case "樣品基本資料":
+		return product.DataCategorySampleBasic, ""
+	case "樣品平均值":
+		return product.DataCategorySampleAverage, ""
+	default:
+		return "", fmt.Sprintf("未列出的資料類別 %q，改存缺值", raw)
 	}
 }
 

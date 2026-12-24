@@ -184,8 +184,11 @@ func domainError(err error) *Error {
 	var prodErr *product.CodedError
 	if errors.As(err, &prodErr) {
 		status := http.StatusBadRequest
-		if prodErr.Code == "ALIAS_EXISTS" {
+		switch prodErr.Code {
+		case "ALIAS_EXISTS", "ALIAS_NOT_MANUAL":
 			status = http.StatusConflict
+		case "ALIAS_NOT_FOUND":
+			status = http.StatusNotFound
 		}
 		return &Error{status, prodErr.Code, prodErr.Message, prodErr.Field}
 	}

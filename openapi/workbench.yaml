@@ -1179,6 +1179,47 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/DbUnavailable"
+    delete:
+      operationId: deleteCatalogAlias
+      summary: 刪除品項的一筆手動別名（僅限 source = manual）
+      description: |
+        由 Go 以 product.NormalizeAlias 正規化後比對該品項的別名並刪除；
+        只能刪除手動新增的別名（source = manual），食藥署匯入的俗名別名回 409 ALIAS_NOT_MANUAL；
+        品項或別名不存在回 404（NOT_FOUND 或 ALIAS_NOT_FOUND）；空白或正規化後為空回 400 INVALID_ALIAS。
+      tags: [catalog]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CatalogItemKind"
+        - $ref: "#/components/parameters/CatalogItemId"
+        - name: alias
+          in: query
+          required: true
+          description: 要刪除的手動別名原樣（後端會經 NormalizeAlias 比對）
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "200":
+          description: 已刪除別名；回傳更新後的品項
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 此別名為食藥署匯入俗名，不可手動刪除（ALIAS_NOT_MANUAL）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/DbUnavailable"
 
   /workbench/v1/catalog/items/{kind}/{item_id}/python:
     get:
@@ -2474,6 +2515,10 @@ components:
       type: string
       enum: [label, derived_from_serving, fda_tw]
       description: label＝標示每 100 欄、derived_from_serving＝由每份欄換算、fda_tw＝食藥署資料
+    CatalogFoodDataCategory:
+      type: string
+      enum: [sample_basic, sample_average]
+      description: sample_basic＝樣品基本資料、sample_average＝樣品平均值（食藥署食物才有）
     CatalogPer100:
       type: object
       description: 每 100 公克（或毫升）的八項營養素；十進位字串，省略表示缺值（NULL，不是 0）
@@ -2505,12 +2550,17 @@ components:
           description: 品項 UUID
         name:
           type: string
+        name_en:
+          type: string
+          description: 樣品英文名稱（食藥署食物才有）
         brand:
           type: string
           description: 品牌（產品才有）
         category:
           type: string
           description: 食品分類（食藥署食物才有）
+        data_category:
+          $ref: "#/components/schemas/CatalogFoodDataCategory"
         gtin:
           type: string
           description: 14 碼標準條碼（產品才有）
@@ -2519,6 +2569,9 @@ components:
         serving_size:
           type: string
           description: 每份量（十進位字串，單位同 unit）
+        refuse_rate:
+          type: string
+          description: 廢棄率百分比 0–100（十進位字串，食藥署食物才有）
         per_100:
           $ref: "#/components/schemas/CatalogPer100"
         per_100_source:
@@ -2528,6 +2581,11 @@ components:
           items:
             type: string
           description: 品名別名原樣
+        manual_aliases:
+          type: array
+          items:
+            type: string
+          description: 手動新增的別名原樣（source = manual，可從工作台刪除）；Python 對照回應省略此欄
     CatalogSearchResponse:
       type: object
       required: [items, total]

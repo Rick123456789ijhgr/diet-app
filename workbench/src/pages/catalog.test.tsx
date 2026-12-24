@@ -36,15 +36,20 @@ describe('產品資料庫頁面（模組三 Phase 5）', () => {
     expect(await screen.findByText('共 1 筆', {}, WAIT)).toBeInTheDocument()
     expect(within(table).queryByText('原味優酪乳')).not.toBeInTheDocument()
 
-    // 點選「香蕉」檢視詳情與 Python 對照
+    // 點選「香蕉」檢視詳情（含英文名、廢棄率、資料類別）與 Python 對照
     await user.click(within(table).getByText('香蕉'))
     expect(await screen.findByText('與 Python 一致', {}, WAIT)).toBeInTheDocument()
+    expect(screen.getByText('Banana')).toBeInTheDocument()
+    expect(screen.getByText('樣品基本資料')).toBeInTheDocument()
+    expect(screen.getByText('38')).toBeInTheDocument()
+    // 食藥署俗名不可刪除
+    expect(screen.queryByRole('button', { name: '刪除別名 芎蕉' })).not.toBeInTheDocument()
 
     const compare = screen.getByRole('table', { name: '每 100 營養素與 Python 對照' })
     const transRow = within(compare).getByText('反式脂肪（公克）').closest('tr')!
     expect(within(transRow).getAllByText('缺值')).toHaveLength(2)
 
-    // 新增別名成功，重複送出回 409 ALIAS_EXISTS
+    // 新增別名成功，重複送出回 409 ALIAS_EXISTS；手動別名可刪除
     await user.type(screen.getByRole('textbox', { name: '新別名' }), '黃香蕉')
     await user.click(screen.getByRole('button', { name: '新增別名' }))
     expect(await screen.findByText('黃香蕉', {}, WAIT)).toBeInTheDocument()
@@ -52,6 +57,10 @@ describe('產品資料庫頁面（模組三 Phase 5）', () => {
     await user.type(screen.getByRole('textbox', { name: '新別名' }), '黃 香 蕉')
     await user.click(screen.getByRole('button', { name: '新增別名' }))
     expect(await screen.findByRole('alert', {}, WAIT)).toHaveTextContent('這個品項已經有相同的別名')
+
+    await user.click(screen.getByRole('button', { name: '刪除別名 黃香蕉' }))
+    expect(await screen.findByText('與 Python 一致', {}, WAIT)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '刪除別名 黃香蕉' })).not.toBeInTheDocument()
   })
 
   it('Python 讀取結果不一致時標出差異欄位；Python 無法連線時不阻擋 Go 端顯示', async () => {

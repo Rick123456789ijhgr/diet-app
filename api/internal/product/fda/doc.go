@@ -21,7 +21,7 @@
 // 匯入時依「整合編號」合併成一筆食物（同時納入「樣品基本資料」與「樣品平均值」兩種資料類別，2026-12-24 決議）：
 //
 //   - 整合編號     → Food.SourceCode（foods.source_code）
-//   - 資料類別     → Food.DataCategory（樣品基本資料／樣品平均值）
+//   - 資料類別     → Food.DataCategory（foods.data_category：樣品基本資料 → sample_basic、樣品平均值 → sample_average）
 //   - 樣品名稱     → Food.Name（foods.name）
 //   - 樣品英文名稱 → Food.NameEn（foods.name_en，空值存 NULL）
 //   - 食品分類     → Food.Category（foods.category，空值存 NULL）
@@ -49,6 +49,13 @@
 //   - 視為缺值（空字串／SQL NULL，不發警告）：""（空白）、"-"、"—"、"--"、"N/A"（不分大小寫）
 //   - 視為 "0"（明確表示含量極低，不發警告）："未檢出"、"微量"、"ND"、"N.D."、"Tr"、"Tr."、"trace"（不分大小寫）
 //   - 其餘非合法非負十進位數字（或超出範圍，例如負數、廢棄率 > 100）：記錄 Warning 並存為缺值（空字串／NULL），不猜測。
+//
+// # 版本與下架規則
+//
+//   - 版本格式一律須為合法的 YYYY-MM-DD 日期（例如 2026-10-05，見 ValidateVersion），
+//     以便依字典序正確比較版本新舊。
+//   - 匯入版本不可早於資料庫現有的有效版本（避免誤匯舊檔蓋掉新版）。
+//   - 指定 ImportOptions.RetireMissing（命令列 --retire-missing）時，會把未出現在本次新檔中的舊版食物標記失效。
 //
 // （註：2026-10-05 版原檔的缺值僅出現空白；上述常見寫法一併列出以防後續更新版出現。）
 package fda

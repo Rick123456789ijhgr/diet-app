@@ -1,7 +1,7 @@
 // 模組三「產品資料庫」頁面（Phase 5）：搜尋品項、檢視每 100 營養值與缺值、新增手動別名、
 // 並排顯示 Python（FoodCatalog.get）經唯讀檢視表讀到的結果，確認兩邊一致。
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CheckCircle2, Plus, RefreshCw, Search, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Plus, RefreshCw, Search, X, XCircle } from 'lucide-react'
 import { useState } from 'react'
 
 import {
@@ -18,7 +18,7 @@ import { CATALOG_KEY } from '@/hooks/useAuth'
 import { useDebounced } from '@/hooks/useDebounced'
 import { catalogDiff } from '@/lib/catalog'
 import { NUTRIENT_KEYS, nutrientLabel, per100Label } from '@/lib/coldstart'
-import { catalogKindText, per100SourceText, unitText } from '@/lib/text'
+import { catalogKindText, foodDataCategoryText, per100SourceText, unitText } from '@/lib/text'
 
 type KindFilter = 'all' | CatalogItemKind
 
@@ -256,15 +256,37 @@ function ItemOverviewCard({ item }: { item: CatalogItem }) {
     },
   })
 
+  const deleteAlias = useMutation({
+    mutationFn: (alias: string) =>
+      unwrap(
+        api.DELETE('/workbench/v1/catalog/items/{kind}/{item_id}/aliases', {
+          params: { path: { kind: item.kind, item_id: item.id }, query: { alias } },
+        }),
+      ),
+    onSuccess: (updated) => {
+      client.setQueryData([CATALOG_KEY, 'item', item.kind, item.id], updated)
+      void client.invalidateQueries({ queryKey: [CATALOG_KEY, 'search'] })
+      void client.invalidateQueries({ queryKey: [CATALOG_KEY, 'python', item.kind, item.id] })
+    },
+  })
+
+  const manualSet = new Set(item.manual_aliases ?? [])
+
   return (
     <Card className="flex flex-col gap-3 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-base font-semibold">{item.name}</h3>
+          {item.name_en && <div className="text-muted text-xs">{item.name_en}</div>}
           <div className="text-muted mt-0.5 flex flex-wrap items-center gap-2 text-xs">
             <span>{catalogKindText(item.kind)}</span>
             {item.brand && <span>品牌：{item.brand}</span>}
             {item.category && <span>分類：{item.category}</span>}
+            {item.data_category && (
+              <Badge tone={item.data_category === 'sample_average' ? 'warn' : 'muted'}>
+                {foodDataCategoryText(item.data_category)}
+              </Badge>
+            )}
             {item.gtin && (
               <span>
                 條碼：<span className="readout">{item.gtin}</span>
@@ -279,6 +301,11 @@ function ItemOverviewCard({ item }: { item: CatalogItem }) {
                 </>
               )}
             </span>
+            {item.refuse_rate !== undefined && (
+              <span>
+                廢棄率：<span className="readout">{item.refuse_rate}</span>%
+              </span>
+            )}
           </div>
         </div>
         <Badge tone={item.per_100_source ? 'primary' : 'warn'}>
@@ -295,11 +322,25 @@ function ItemOverviewCard({ item }: { item: CatalogItem }) {
           <p className="text-muted mb-2 text-xs">尚無別名。</p>
         ) : (
           <div className="mb-2.5 flex flex-wrap gap-1.5">
-            {item.aliases.map((a) => (
-              <Badge key={a} tone="muted">
-                {a}
-              </Badge>
-            ))}
+            {item.aliases.map((a) => {
+              const isManual = manualSet.has(a)
+              return (
+                <Badge key={a} tone={isManual ? 'primary' : 'muted'}>
+                  {a}
+                  {isManual && (
+                    <button
+                      type="button"
+                      aria-label={`刪除別名 ${a}`}
+                      disabled={deleteAlias.isPending}
+                      onClick={() => deleteAlias.mutate(a)}
+                      className="hover:text-danger ml-0.5 inline-flex items-center rounded focus-visible:outline-none"
+                    >
+                      <X className="size-3" aria-hidden />
+                    </button>
+                  )}
+                </Badge>
+              )
+            })}
           </div>
         )}
         <form
@@ -328,6 +369,7 @@ function ItemOverviewCard({ item }: { item: CatalogItem }) {
           </Button>
         </form>
         {addAlias.error && <ColdstartError error={addAlias.error} className="mt-2" />}
+        {deleteAlias.error && <ColdstartError error={deleteAlias.error} className="mt-2" />}
       </div>
     </Card>
   )

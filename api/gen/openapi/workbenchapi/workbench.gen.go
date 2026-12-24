@@ -20,6 +20,24 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for CatalogFoodDataCategory.
+const (
+	SampleAverage CatalogFoodDataCategory = "sample_average"
+	SampleBasic   CatalogFoodDataCategory = "sample_basic"
+)
+
+// Valid indicates whether the value is a known member of the CatalogFoodDataCategory enum.
+func (e CatalogFoodDataCategory) Valid() bool {
+	switch e {
+	case SampleAverage:
+		return true
+	case SampleBasic:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CatalogItemKind.
 const (
 	CatalogItemKindFood    CatalogItemKind = "food"
@@ -325,6 +343,9 @@ type Box struct {
 	Y int `json:"y"`
 }
 
+// CatalogFoodDataCategory sample_basic＝樣品基本資料、sample_average＝樣品平均值（食藥署食物才有）
+type CatalogFoodDataCategory string
+
 // CatalogItem defines model for CatalogItem.
 type CatalogItem struct {
 	// Aliases 品名別名原樣
@@ -336,6 +357,9 @@ type CatalogItem struct {
 	// Category 食品分類（食藥署食物才有）
 	Category *string `json:"category,omitempty"`
 
+	// DataCategory sample_basic＝樣品基本資料、sample_average＝樣品平均值（食藥署食物才有）
+	DataCategory *CatalogFoodDataCategory `json:"data_category,omitempty"`
+
 	// Gtin 14 碼標準條碼（產品才有）
 	Gtin *string `json:"gtin,omitempty"`
 
@@ -344,13 +368,22 @@ type CatalogItem struct {
 
 	// Kind product＝包裝產品、food＝食藥署食物
 	Kind CatalogItemKind `json:"kind"`
-	Name string          `json:"name"`
+
+	// ManualAliases 手動新增的別名原樣（source = manual，可從工作台刪除）；Python 對照回應省略此欄
+	ManualAliases *[]string `json:"manual_aliases,omitempty"`
+	Name          string    `json:"name"`
+
+	// NameEn 樣品英文名稱（食藥署食物才有）
+	NameEn *string `json:"name_en,omitempty"`
 
 	// Per100 每 100 公克（或毫升）的八項營養素；十進位字串，省略表示缺值（NULL，不是 0）
 	Per100 CatalogPer100 `json:"per_100"`
 
 	// Per100Source label＝標示每 100 欄、derived_from_serving＝由每份欄換算、fda_tw＝食藥署資料
 	Per100Source *CatalogPer100Source `json:"per_100_source,omitempty"`
+
+	// RefuseRate 廢棄率百分比 0–100（十進位字串，食藥署食物才有）
+	RefuseRate *string `json:"refuse_rate,omitempty"`
 
 	// ServingSize 每份量（十進位字串，單位同 unit）
 	ServingSize *string     `json:"serving_size,omitempty"`
@@ -1127,6 +1160,12 @@ type SearchCatalogItemsParams struct {
 	Limit *int             `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// DeleteCatalogAliasParams defines parameters for DeleteCatalogAlias.
+type DeleteCatalogAliasParams struct {
+	// Alias 要刪除的手動別名原樣（後端會經 NormalizeAlias 比對）
+	Alias string `form:"alias" json:"alias"`
+}
+
 // ListSubmissionsParams defines parameters for ListSubmissions.
 type ListSubmissionsParams struct {
 	// Status 只列出此狀態；省略時列出全部
@@ -1373,6 +1412,9 @@ type ServerInterface interface {
 	// GetCatalogItem 取得單一品項的每 100 營養值與別名（Go 端）
 	// (GET /workbench/v1/catalog/items/{kind}/{item_id})
 	GetCatalogItem(w http.ResponseWriter, r *http.Request, kind CatalogItemKind, itemId CatalogItemId)
+	// DeleteCatalogAlias 刪除品項的一筆手動別名（僅限 source = manual）
+	// (DELETE /workbench/v1/catalog/items/{kind}/{item_id}/aliases)
+	DeleteCatalogAlias(w http.ResponseWriter, r *http.Request, kind CatalogItemKind, itemId CatalogItemId, params DeleteCatalogAliasParams)
 	// AddCatalogAlias 為品項新增一筆手動別名（source = manual）
 	// (POST /workbench/v1/catalog/items/{kind}/{item_id}/aliases)
 	AddCatalogAlias(w http.ResponseWriter, r *http.Request, kind CatalogItemKind, itemId CatalogItemId)
@@ -1619,6 +1661,57 @@ func (siw *ServerInterfaceWrapper) GetCatalogItem(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCatalogItem(w, r, kind, itemId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteCatalogAlias operation middleware
+func (siw *ServerInterfaceWrapper) DeleteCatalogAlias(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "kind" -------------
+	var kind CatalogItemKind
+
+	err = runtime.BindStyledParameterWithOptions("simple", "kind", r.PathValue("kind"), &kind, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "item_id" -------------
+	var itemId CatalogItemId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "item_id", r.PathValue("item_id"), &itemId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "item_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteCatalogAliasParams
+
+	// ------------- Required query parameter "alias" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "alias", r.URL.Query(), &params.Alias, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "alias"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "alias", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteCatalogAlias(w, r, kind, itemId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2771,6 +2864,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/workbench/v1/dev/folders", wrapper.ListFolders)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/workbench/v1/catalog/items", wrapper.SearchCatalogItems)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/workbench/v1/catalog/items/{kind}/{item_id}", wrapper.GetCatalogItem)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/workbench/v1/catalog/items/{kind}/{item_id}/aliases", wrapper.DeleteCatalogAlias)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/workbench/v1/catalog/items/{kind}/{item_id}/aliases", wrapper.AddCatalogAlias)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/workbench/v1/catalog/items/{kind}/{item_id}/python", wrapper.GetCatalogItemFromPython)
 
@@ -3081,6 +3175,100 @@ func (response GetCatalogItem404JSONResponse) VisitGetCatalogItemResponse(w http
 type GetCatalogItem503JSONResponse struct{ DbUnavailableJSONResponse }
 
 func (response GetCatalogItem503JSONResponse) VisitGetCatalogItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteCatalogAliasRequestObject struct {
+	Kind   CatalogItemKind `json:"kind"`
+	ItemId CatalogItemId   `json:"item_id"`
+	Params DeleteCatalogAliasParams
+}
+
+type DeleteCatalogAliasResponseObject interface {
+	VisitDeleteCatalogAliasResponse(w http.ResponseWriter) error
+}
+
+type DeleteCatalogAlias200JSONResponse CatalogItem
+
+func (response DeleteCatalogAlias200JSONResponse) VisitDeleteCatalogAliasResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteCatalogAlias400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response DeleteCatalogAlias400JSONResponse) VisitDeleteCatalogAliasResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteCatalogAlias401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DeleteCatalogAlias401JSONResponse) VisitDeleteCatalogAliasResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteCatalogAlias404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeleteCatalogAlias404JSONResponse) VisitDeleteCatalogAliasResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteCatalogAlias409JSONResponse Error
+
+func (response DeleteCatalogAlias409JSONResponse) VisitDeleteCatalogAliasResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteCatalogAlias503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response DeleteCatalogAlias503JSONResponse) VisitDeleteCatalogAliasResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -5908,6 +6096,9 @@ type StrictServerInterface interface {
 	// GetCatalogItem 取得單一品項的每 100 營養值與別名（Go 端）
 	// (GET /workbench/v1/catalog/items/{kind}/{item_id})
 	GetCatalogItem(ctx context.Context, request GetCatalogItemRequestObject) (GetCatalogItemResponseObject, error)
+	// DeleteCatalogAlias 刪除品項的一筆手動別名（僅限 source = manual）
+	// (DELETE /workbench/v1/catalog/items/{kind}/{item_id}/aliases)
+	DeleteCatalogAlias(ctx context.Context, request DeleteCatalogAliasRequestObject) (DeleteCatalogAliasResponseObject, error)
 	// AddCatalogAlias 為品項新增一筆手動別名（source = manual）
 	// (POST /workbench/v1/catalog/items/{kind}/{item_id}/aliases)
 	AddCatalogAlias(ctx context.Context, request AddCatalogAliasRequestObject) (AddCatalogAliasResponseObject, error)
@@ -6182,6 +6373,34 @@ func (sh *strictHandler) GetCatalogItem(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetCatalogItemResponseObject); ok {
 		if err := validResponse.VisitGetCatalogItemResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteCatalogAlias operation middleware
+func (sh *strictHandler) DeleteCatalogAlias(w http.ResponseWriter, r *http.Request, kind CatalogItemKind, itemId CatalogItemId, params DeleteCatalogAliasParams) {
+	var request DeleteCatalogAliasRequestObject
+
+	request.Kind = kind
+	request.ItemId = itemId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteCatalogAlias(ctx, request.(DeleteCatalogAliasRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteCatalogAlias")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteCatalogAliasResponseObject); ok {
+		if err := validResponse.VisitDeleteCatalogAliasResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

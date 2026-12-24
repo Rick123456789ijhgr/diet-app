@@ -316,6 +316,9 @@ message CatalogItem {
   CatalogPer100 per_100 = 9;
   optional string per_100_source = 10; // label／derived_from_serving／fda_tw
   repeated string aliases = 11;
+  optional string name_en = 12; // 樣品英文名稱（食藥署食物才有）
+  optional string refuse_rate = 13; // 廢棄率百分比 0–100（十進位字串，食藥署食物才有）
+  optional string data_category = 14; // sample_basic／sample_average（食藥署食物才有）
 }
 
 message GetCatalogItemResponse {

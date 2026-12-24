@@ -40,6 +40,9 @@ def test_get_catalog_item_product_and_food(start_server: Callable[..., Any]) -> 
     assert resp.item.name == "原味優酪乳"
     assert resp.item.brand == "示範牌"
     assert not resp.item.HasField("category")
+    assert not resp.item.HasField("name_en")
+    assert not resp.item.HasField("refuse_rate")
+    assert not resp.item.HasField("data_category")
     assert resp.item.unit == "ml"
     assert resp.item.serving_size == "200"
     assert resp.item.per_100_source == "label"
@@ -63,7 +66,10 @@ def test_get_catalog_item_product_and_food(start_server: Callable[..., Any]) -> 
     )
     assert banana.found is True
     assert banana.item.name == "香蕉"
+    assert banana.item.name_en == "Banana"
     assert banana.item.category == "水果類"
+    assert banana.item.data_category == "sample_basic"
+    assert banana.item.refuse_rate == "38"
     assert not banana.item.HasField("brand")
     assert not banana.item.HasField("gtin")
     assert banana.item.per_100.energy_kcal == "85"

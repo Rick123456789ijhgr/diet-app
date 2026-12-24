@@ -102,6 +102,24 @@ func (h *handler) AddCatalogAlias(ctx context.Context, req api.AddCatalogAliasRe
 	return api.AddCatalogAlias201JSONResponse(apiCatalogItem(it)), nil
 }
 
+func (h *handler) DeleteCatalogAlias(ctx context.Context, req api.DeleteCatalogAliasRequestObject) (api.DeleteCatalogAliasResponseObject, error) {
+	if _, err := currentUser(ctx); err != nil {
+		return nil, err
+	}
+	if h.catalog == nil {
+		return nil, errCatalogDBUnavailable
+	}
+	ref := product.ItemRef{Kind: product.ItemKind(req.Kind), ID: req.ItemId}
+	if err := h.catalog.DeleteAlias(ctx, ref, req.Params.Alias); err != nil {
+		return nil, err
+	}
+	it, err := h.catalog.Item(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return api.DeleteCatalogAlias200JSONResponse(apiCatalogItem(it)), nil
+}
+
 func (h *handler) GetCatalogItemFromPython(ctx context.Context, req api.GetCatalogItemFromPythonRequestObject) (api.GetCatalogItemFromPythonResponseObject, error) {
 	if _, err := currentUser(ctx); err != nil {
 		return nil, err
@@ -117,15 +135,18 @@ func (h *handler) GetCatalogItemFromPython(ctx context.Context, req api.GetCatal
 }
 
 func apiCatalogItem(it product.Item) api.CatalogItem {
+	manual := nonNil(it.ManualAliases)
 	out := api.CatalogItem{
 		Kind:        api.CatalogItemKind(it.Ref.Kind),
 		Id:          it.Ref.ID,
 		Name:        it.Name,
+		NameEn:      optString(it.NameEn),
 		Brand:       optString(it.Brand),
 		Category:    optString(it.Category),
 		Gtin:        optString(it.GTIN),
 		Unit:        api.ContentUnit(it.Unit),
 		ServingSize: optString(it.ServingSize),
+		RefuseRate:  optString(it.RefuseRate),
 		Per100: api.CatalogPer100{
 			EnergyKcal:    optString(it.Per100.EnergyKcal),
 			ProteinG:      optString(it.Per100.ProteinG),
@@ -136,7 +157,12 @@ func apiCatalogItem(it product.Item) api.CatalogItem {
 			SugarG:        optString(it.Per100.SugarG),
 			SodiumMg:      optString(it.Per100.SodiumMg),
 		},
-		Aliases: nonNil(it.Aliases),
+		Aliases:       nonNil(it.Aliases),
+		ManualAliases: &manual,
+	}
+	if it.DataCategory != "" {
+		dc := api.CatalogFoodDataCategory(it.DataCategory)
+		out.DataCategory = &dc
 	}
 	if it.Per100Source != "" {
 		src := api.CatalogPer100Source(it.Per100Source)
@@ -151,11 +177,13 @@ func protoCatalogItem(p *dietaiv1.CatalogItem) api.CatalogItem {
 		Kind:        api.CatalogItemKind(p.GetKind()),
 		Id:          p.GetId(),
 		Name:        p.GetName(),
+		NameEn:      clonePtr(p.NameEn),
 		Brand:       clonePtr(p.Brand),
 		Category:    clonePtr(p.Category),
 		Gtin:        clonePtr(p.Gtin),
 		Unit:        api.ContentUnit(p.GetUnit()),
 		ServingSize: clonePtr(p.ServingSize),
+		RefuseRate:  clonePtr(p.RefuseRate),
 		Per100: api.CatalogPer100{
 			EnergyKcal:    clonePtr(n.EnergyKcal),
 			ProteinG:      clonePtr(n.ProteinG),
@@ -167,6 +195,10 @@ func protoCatalogItem(p *dietaiv1.CatalogItem) api.CatalogItem {
 			SodiumMg:      clonePtr(n.SodiumMg),
 		},
 		Aliases: nonNil(p.GetAliases()),
+	}
+	if p.DataCategory != nil {
+		dc := api.CatalogFoodDataCategory(*p.DataCategory)
+		out.DataCategory = &dc
 	}
 	if p.Per_100Source != nil {
 		src := api.CatalogPer100Source(*p.Per_100Source)

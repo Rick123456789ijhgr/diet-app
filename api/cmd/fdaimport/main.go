@@ -2,11 +2,11 @@
 //
 // 用法（在 api/ 下執行，需設定 DATABASE_URL；--dry-run 只解析與印出摘要，不連資料庫）：
 //
-//	go run ./cmd/fdaimport --file <下載的 .csv 或 .zip> --version <資料版本，例如 2026-10-05>
+//	go run ./cmd/fdaimport --file <下載的 .csv 或 .zip> --version 2026-10-05
+//	go run ./cmd/fdaimport --file <下載的 .csv 或 .zip> --version 2026-10-05 --retire-missing
 //	go run ./cmd/fdaimport --file <下載的 .csv 或 .zip> --version 2026-10-05 --dry-run
 //
-// 原始檔案不進 git（任務書 docs/tasks/m3-product-db.md M3-D1）；匯入摘要會印出檔案 SHA-256、
-// 筆數、新增／取代／略過與警告數。
+// 版本格式一律為 YYYY-MM-DD（防止誤匯舊版覆蓋新版）；原始檔案不進 git（任務書 M3-D1）。
 package main
 
 import (
@@ -46,13 +46,18 @@ func run(args []string, getenv func(string) string, openStore storeOpener, stdou
 	fs := flag.NewFlagSet("fdaimport", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	filePath := fs.String("file", "", "食藥署資料檔路徑（支援 .csv 或 .zip）")
-	version := fs.String("version", "", "資料版本（例如原檔日期 2026-10-05）")
+	version := fs.String("version", "", "資料版本（YYYY-MM-DD，例如 2026-10-05）")
+	retireMissing := fs.Bool("retire-missing", false, "將未出現在本次檔案中的舊版食物標記失效（匯入完整新版時使用）")
 	dryRun := fs.Bool("dry-run", false, "只解析並印出 SHA-256 與摘要，不寫入資料庫")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*filePath) == "" || strings.TrimSpace(*version) == "" {
-		return errors.New("用法：fdaimport --file <檔案路徑> --version <資料版本> [--dry-run]")
+		return errors.New("用法：fdaimport --file <檔案路徑> --version <YYYY-MM-DD> [--retire-missing] [--dry-run]")
+	}
+	validVersion, err := fda.ValidateVersion(*version)
+	if err != nil {
+		return err
 	}
 
 	parsed, err := fda.ParseFile(*filePath)
@@ -65,7 +70,7 @@ func run(args []string, getenv func(string) string, openStore storeOpener, stdou
 		fmt.Fprintf(stdout, "ZIP 內檔：%s\n", parsed.Entry)
 	}
 	fmt.Fprintf(stdout, "SHA-256：%s\n", parsed.SHA256)
-	fmt.Fprintf(stdout, "版本：%s\n", strings.TrimSpace(*version))
+	fmt.Fprintf(stdout, "版本：%s\n", validVersion)
 	fmt.Fprintf(stdout, "解析食物筆數：%d（警告：%d）\n", len(parsed.Foods), len(parsed.Warnings))
 
 	for i, w := range parsed.Warnings {
@@ -94,11 +99,13 @@ func run(args []string, getenv func(string) string, openStore storeOpener, stdou
 	}
 	defer closeStore()
 
-	report, err := store.ImportFDAFoods(ctx, *version, parsed.Foods)
+	report, err := store.ImportFDAFoods(ctx, validVersion, parsed.Foods, fda.ImportOptions{
+		RetireMissing: *retireMissing,
+	})
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "匯入完成：新增 %d、取代 %d、略過 %d、寫入別名 %d、警告 %d\n",
-		report.Inserted, report.Superseded, report.Skipped, report.AliasesAdded, len(parsed.Warnings))
+	fmt.Fprintf(stdout, "匯入完成：新增 %d、取代 %d、略過 %d、下架 %d、寫入別名 %d、警告 %d\n",
+		report.Inserted, report.Superseded, report.Skipped, report.Retired, report.AliasesAdded, len(parsed.Warnings))
 	return nil
 }

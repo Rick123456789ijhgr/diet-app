@@ -23,6 +23,18 @@ var (
 	ErrAliasExists = &CodedError{Code: "ALIAS_EXISTS", Field: "alias", Message: "這個品項已經有相同的別名"}
 	// ErrInvalidAlias 表示別名空白或正規化後為空（INVALID_ALIAS）。
 	ErrInvalidAlias = &CodedError{Code: "INVALID_ALIAS", Field: "alias", Message: "別名不可為空"}
+	// ErrAliasNotFound 表示指定品項找不到該別名（ALIAS_NOT_FOUND）。
+	ErrAliasNotFound = &CodedError{Code: "ALIAS_NOT_FOUND", Field: "alias", Message: "找不到這個別名"}
+	// ErrAliasNotManual 表示該別名為食藥署匯入俗名，不可手動刪除（ALIAS_NOT_MANUAL）。
+	ErrAliasNotManual = &CodedError{Code: "ALIAS_NOT_MANUAL", Field: "alias", Message: "食藥署匯入的俗名別名不可刪除，只能刪除手動別名"}
+)
+
+// FoodDataCategory 是食藥署食物的資料類別（foods.data_category）；空字串表示未標示（或為包裝產品）。
+type FoodDataCategory string
+
+const (
+	DataCategorySampleBasic   FoodDataCategory = "sample_basic"   // 樣品基本資料
+	DataCategorySampleAverage FoodDataCategory = "sample_average" // 樣品平均值
 )
 
 // ItemKind 是品項的種類：包裝產品（products）或食藥署食物（foods）。
@@ -91,18 +103,23 @@ func (n Per100) Missing() []string {
 
 // Item 是食物清單中的一個品項，欄位與 view ai_food_items_v1 及 Python 的 dietai.domain.food.FoodItem 一一對應。
 //
-// Brand、Category、GTIN、ServingSize 空字串表示沒有；Aliases 是別名原樣，比對時以 NormalizeAlias 正規化。
+// Brand、Category、GTIN、ServingSize、NameEn、RefuseRate、DataCategory 空字串表示沒有；
+// Aliases 是全部別名原樣，ManualAliases 僅含可手動刪除的別名（source = 'manual'）。
 type Item struct {
-	Ref          ItemRef
-	Name         string
-	Brand        string // 產品才有
-	Category     string // 食物才有
-	GTIN         string // 產品才有，14 碼
-	Unit         string // g 或 ml；食物一律 g
-	ServingSize  string
-	Per100       Per100
-	Per100Source Per100Source
-	Aliases      []string
+	Ref           ItemRef
+	Name          string
+	NameEn        string           // 食物才有（樣品英文名稱）
+	Brand         string           // 產品才有
+	Category      string           // 食物才有
+	DataCategory  FoodDataCategory // 食物才有（sample_basic／sample_average）
+	GTIN          string           // 產品才有，14 碼
+	Unit          string           // g 或 ml；食物一律 g
+	ServingSize   string
+	RefuseRate    string // 食物才有，廢棄率百分比 0–100
+	Per100        Per100
+	Per100Source  Per100Source
+	Aliases       []string
+	ManualAliases []string
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -135,6 +152,12 @@ func (it Item) Validate() error {
 	if it.ServingSize != "" && (!decimalPattern.MatchString(it.ServingSize) || isZero(it.ServingSize)) {
 		return fmt.Errorf("每份量 %q 須為正的十進位數字", it.ServingSize)
 	}
+	if it.RefuseRate != "" && (!decimalPattern.MatchString(it.RefuseRate) || decimalGreaterThan100(it.RefuseRate)) {
+		return fmt.Errorf("廢棄率 %q 須為 0–100 的十進位數字", it.RefuseRate)
+	}
+	if it.DataCategory != "" && it.DataCategory != DataCategorySampleBasic && it.DataCategory != DataCategorySampleAverage {
+		return fmt.Errorf("資料類別 %q 不明（須為 sample_basic 或 sample_average）", it.DataCategory)
+	}
 	n := it.Per100
 	for _, f := range n.fields() {
 		if *f.v != "" && !decimalPattern.MatchString(*f.v) {
@@ -155,6 +178,8 @@ func (it Item) Validate() error {
 		return errors.New("產品須有 GTIN")
 	case it.Category != "":
 		return errors.New("產品沒有分類")
+	case it.NameEn != "" || it.RefuseRate != "" || it.DataCategory != "":
+		return errors.New("產品沒有食物專用欄位（name_en、refuse_rate、data_category）")
 	case it.Per100Source == SourceFDA:
 		return errors.New("產品的來源不可為 fda_tw")
 	case it.Per100Source == SourceDerivedFromServing && it.ServingSize == "":
@@ -174,6 +199,30 @@ func isZero(v string) bool {
 		}
 	}
 	return true
+}
+
+// decimalGreaterThan100 以純字串判斷符合 decimalPattern 的非負十進位數字是否大於 100。
+func decimalGreaterThan100(v string) bool {
+	intPart := v
+	fracPart := ""
+	if dot := strings.IndexByte(v, '.'); dot >= 0 {
+		intPart = v[:dot]
+		fracPart = strings.TrimRight(v[dot+1:], "0")
+	}
+	intPart = strings.TrimLeft(intPart, "0")
+	if intPart == "" {
+		return false
+	}
+	if len(intPart) > 3 {
+		return true
+	}
+	if len(intPart) < 3 {
+		return false
+	}
+	if intPart > "100" {
+		return true
+	}
+	return intPart == "100" && fracPart != ""
 }
 
 // SearchFilter 是搜尋品項的條件；Kind 空字串表示全部種類，Query 空字串表示列出前 Limit 筆。
@@ -205,6 +254,9 @@ type ItemRepository interface {
 	// 找不到品項（含已被取代的食物）時回傳 ErrNotFound；同一品項已有相同的 normalized 時回傳 ErrAliasExists。
 	// by 為建立者使用者 UUID，空字串表示無指定建立者（NULL）。
 	AddAlias(ctx context.Context, ref ItemRef, alias, normalized, by string) error
+	// DeleteAlias 刪除目前有效品項的一筆手動別名（僅限 source = 'manual'）。
+	// 找不到品項回傳 ErrNotFound；找不到別名回傳 ErrAliasNotFound；非手動別名回傳 ErrAliasNotManual。
+	DeleteAlias(ctx context.Context, ref ItemRef, normalized string) error
 }
 
 // ItemService 是 diary、nutrition、profile 與工作台存取品項與別名的入口。
@@ -288,12 +340,35 @@ func (s *ItemService) AddAlias(ctx context.Context, ref ItemRef, alias, by strin
 	return nil
 }
 
+// DeleteAlias 刪除品項的一筆手動別名（僅限 source = 'manual'）。
+//
+// alias 空白或正規化後為空回傳 ErrInvalidAlias；ref 格式不對或品項不存在回傳 ErrNotFound；
+// 別名不存在回傳 ErrAliasNotFound；食藥署匯入的俗名別名回傳 ErrAliasNotManual。
+func (s *ItemService) DeleteAlias(ctx context.Context, ref ItemRef, alias string) error {
+	normalized := NormalizeAlias(strings.TrimSpace(alias))
+	if normalized == "" {
+		return ErrInvalidAlias
+	}
+	if ref.Validate() != nil {
+		return ErrNotFound
+	}
+	if err := s.repo.DeleteAlias(ctx, ref, normalized); err != nil {
+		return fmt.Errorf("product: 刪除別名 %s %s: %w", ref.Kind, ref.ID, err)
+	}
+	return nil
+}
+
 func canonicalizeItem(it *Item) error {
 	if err := it.Validate(); err != nil {
 		return err
 	}
 	if it.ServingSize != "" {
 		if err := canonicalDecimal("serving_size", &it.ServingSize); err != nil {
+			return err
+		}
+	}
+	if it.RefuseRate != "" {
+		if err := canonicalDecimal("refuse_rate", &it.RefuseRate); err != nil {
 			return err
 		}
 	}
@@ -306,5 +381,6 @@ func canonicalizeItem(it *Item) error {
 		}
 	}
 	it.Aliases = append([]string(nil), it.Aliases...)
+	it.ManualAliases = append([]string(nil), it.ManualAliases...)
 	return nil
 }

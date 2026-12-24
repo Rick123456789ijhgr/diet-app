@@ -50,7 +50,7 @@
     },
     {
       "kind": "food", "id": "00000000-0000-4000-9000-000000000001",
-      "name": "白飯", "category": "穀物類", "unit": "g",
+      "name": "白飯", "name_en": "White rice", "category": "穀物類", "data_category": "sample_basic", "unit": "g", "refuse_rate": "0",
       "per_100": {"energy_kcal": "183", "protein_g": "3.1", "fat_g": "0.3", "saturated_fat_g": "0.1", "trans_fat_g": "0", "carbohydrate_g": "41", "sugar_g": "0", "sodium_mg": "2"},
       "per_100_source": "fda_tw", "aliases": ["白米飯", "飯"]
     },
@@ -62,13 +62,13 @@
     },
     {
       "kind": "food", "id": "00000000-0000-4000-9000-000000000003",
-      "name": "香蕉", "category": "水果類", "unit": "g",
+      "name": "香蕉", "name_en": "Banana", "category": "水果類", "data_category": "sample_basic", "unit": "g", "refuse_rate": "38",
       "per_100": {"energy_kcal": "85", "protein_g": "1.5", "fat_g": "0.1", "saturated_fat_g": null, "trans_fat_g": null, "carbohydrate_g": "22.1", "sugar_g": "15.6", "sodium_mg": "1"},
       "per_100_source": "fda_tw", "aliases": ["芎蕉"]
     },
     {
       "kind": "food", "id": "00000000-0000-4000-9000-000000000004",
-      "name": "蘋果", "category": "水果類", "unit": "g",
+      "name": "蘋果", "name_en": "Apple (average)", "category": "水果類", "data_category": "sample_average", "unit": "g", "refuse_rate": "12",
       "per_100": {"energy_kcal": "48", "protein_g": "0.2", "fat_g": "0.1", "saturated_fat_g": null, "trans_fat_g": null, "carbohydrate_g": "13.4", "sugar_g": "10.9", "sodium_mg": "1"},
       "per_100_source": "fda_tw"
     },

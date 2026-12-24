@@ -22,11 +22,14 @@ export function catalogDiff(goItem: CatalogItem, pyItem: CatalogItem): string[] 
   if (goItem.kind !== pyItem.kind) diffs.push('種類')
   if (goItem.id !== pyItem.id) diffs.push('品項編號')
   if (goItem.name !== pyItem.name) diffs.push('品名')
+  if (!sameOpt(goItem.name_en, pyItem.name_en)) diffs.push('英文名')
   if (!sameOpt(goItem.brand, pyItem.brand)) diffs.push('品牌')
   if (!sameOpt(goItem.category, pyItem.category)) diffs.push('分類')
+  if (!sameOpt(goItem.data_category, pyItem.data_category)) diffs.push('資料類別')
   if (!sameOpt(goItem.gtin, pyItem.gtin)) diffs.push('條碼（GTIN）')
   if (goItem.unit !== pyItem.unit) diffs.push('單位')
   if (!sameOpt(goItem.serving_size, pyItem.serving_size)) diffs.push('每份量')
+  if (!sameOpt(goItem.refuse_rate, pyItem.refuse_rate)) diffs.push('廢棄率')
   if (!sameOpt(goItem.per_100_source, pyItem.per_100_source)) diffs.push('每 100 來源')
   for (const key of NUTRIENT_KEYS) {
     if (!sameOpt(goItem.per_100[key], pyItem.per_100[key])) {

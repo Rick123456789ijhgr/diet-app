@@ -25,13 +25,17 @@ const DEFAULT_ITEMS: CatalogItem[] = [
     },
     per_100_source: 'label',
     aliases: ['優酪乳'],
+    manual_aliases: ['優酪乳'],
   },
   {
     kind: 'food',
     id: '00000000-0000-4000-9000-000000000003',
     name: '香蕉',
+    name_en: 'Banana',
     category: '水果類',
+    data_category: 'sample_basic',
     unit: 'g',
+    refuse_rate: '38',
     per_100: {
       energy_kcal: '85',
       protein_g: '1.5',
@@ -42,6 +46,7 @@ const DEFAULT_ITEMS: CatalogItem[] = [
     },
     per_100_source: 'fda_tw',
     aliases: ['芎蕉'],
+    manual_aliases: [],
   },
 ]
 
@@ -67,6 +72,7 @@ export function resetCatalog() {
     ...i,
     per_100: { ...i.per_100 },
     aliases: [...i.aliases],
+    manual_aliases: [...(i.manual_aliases ?? [])],
   }))
   catalogMock.pythonOverride = null
 }
@@ -95,7 +101,14 @@ export const catalogHandlers = [
     const matched = catalogMock.items.filter((it) => {
       if (kind && it.kind !== kind) return false
       if (!q) return true
-      const fields = [it.name, it.brand ?? '', it.category ?? '', it.gtin ?? '', ...it.aliases]
+      const fields = [
+        it.name,
+        it.name_en ?? '',
+        it.brand ?? '',
+        it.category ?? '',
+        it.gtin ?? '',
+        ...it.aliases,
+      ]
       return fields.some(
         (f) => f.toLowerCase().includes(q.toLowerCase()) || (normQ && normalize(f).includes(normQ)),
       )
@@ -110,9 +123,12 @@ export const catalogHandlers = [
     const id = String(params.id)
     if (catalogMock.pythonOverride) return catalogMock.pythonOverride(kind, id)
     const found = catalogMock.items.find((i) => i.kind === kind && i.id === id)
-    const body: PythonCatalogItemResponse = found
-      ? { found: true, item: { ...found, aliases: [...found.aliases].sort() } }
-      : { found: false }
+    let body: PythonCatalogItemResponse = { found: false }
+    if (found) {
+      const pyItem: CatalogItem = { ...found, aliases: [...found.aliases].sort() }
+      delete pyItem.manual_aliases
+      body = { found: true, item: pyItem }
+    }
     return HttpResponse.json(body)
   }),
 
@@ -149,6 +165,41 @@ export const catalogHandlers = [
       )
     }
     found.aliases = [...found.aliases, alias]
+    found.manual_aliases = [...(found.manual_aliases ?? []), alias]
     return HttpResponse.json(found, { status: 201 })
+  }),
+
+  http.delete('*/workbench/v1/catalog/items/:kind/:id/aliases', ({ params, request }) => {
+    const err = guardAuth()
+    if (err) return err
+    const found = catalogMock.items.find((i) => i.kind === params.kind && i.id === params.id)
+    if (!found) {
+      return HttpResponse.json({ code: 'NOT_FOUND', message: '找不到品項' }, { status: 404 })
+    }
+    const raw = (new URL(request.url).searchParams.get('alias') ?? '').trim()
+    const norm = normalize(raw)
+    if (!norm) {
+      return HttpResponse.json(
+        { code: 'INVALID_ALIAS', message: '別名不可為空', field: 'alias' },
+        { status: 400 },
+      )
+    }
+    const target = found.aliases.find((a) => normalize(a) === norm)
+    if (!target) {
+      return HttpResponse.json(
+        { code: 'ALIAS_NOT_FOUND', message: '找不到這個別名', field: 'alias' },
+        { status: 404 },
+      )
+    }
+    const manuals = found.manual_aliases ?? []
+    if (!manuals.some((a) => normalize(a) === norm)) {
+      return HttpResponse.json(
+        { code: 'ALIAS_NOT_MANUAL', message: '食藥署匯入的俗名別名不可刪除', field: 'alias' },
+        { status: 409 },
+      )
+    }
+    found.aliases = found.aliases.filter((a) => normalize(a) !== norm)
+    found.manual_aliases = manuals.filter((a) => normalize(a) !== norm)
+    return HttpResponse.json(found)
   }),
 ]

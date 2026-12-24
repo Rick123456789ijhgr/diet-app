@@ -60,6 +60,9 @@ func TestCatalogEndpoints(t *testing.T) {
 
 	energy := "85"
 	cat := "水果類"
+	nameEn := "Banana"
+	refuse := "38"
+	dataCat := "sample_basic"
 	src := "fda_tw"
 	ai := &fakeAI{
 		catalogItem: func(r *dietaiv1.GetCatalogItemRequest) (*dietaiv1.GetCatalogItemResponse, error) {
@@ -67,7 +70,7 @@ func TestCatalogEndpoints(t *testing.T) {
 				return &dietaiv1.GetCatalogItemResponse{
 					Found: true,
 					Item: &dietaiv1.CatalogItem{
-						Kind: "food", Id: foodID, Name: "香蕉", Category: &cat, Unit: "g",
+						Kind: "food", Id: foodID, Name: "香蕉", NameEn: &nameEn, Category: &cat, DataCategory: &dataCat, Unit: "g", RefuseRate: &refuse,
 						Per_100:       &dietaiv1.CatalogPer100{EnergyKcal: &energy},
 						Per_100Source: &src, Aliases: []string{"芎蕉"},
 					},
@@ -84,6 +87,7 @@ func TestCatalogEndpoints(t *testing.T) {
 		{method: "GET", path: "/catalog/items"},
 		{method: "GET", path: "/catalog/items/food/" + foodID},
 		{method: "POST", path: "/catalog/items/food/" + foodID + "/aliases", body: `{"alias":"香蕉"}`},
+		{method: "DELETE", path: "/catalog/items/food/" + foodID + "/aliases?alias=香蕉"},
 		{method: "GET", path: "/catalog/items/food/" + foodID + "/python"},
 	} {
 		resp := do(t, c, base, req)
@@ -148,13 +152,36 @@ func TestCatalogEndpoints(t *testing.T) {
 		t.Errorf("空白別名應回 400 INVALID_ALIAS，得到 %d", resp.StatusCode)
 	}
 
-	// 5. Python 對照端點：found=true 與 found=false
+	// 4b. 刪除別名：食藥署俗名回 409 ALIAS_NOT_MANUAL；手動別名 200 刪除；重刪回 404 ALIAS_NOT_FOUND
+	resp = do(t, c, base, call{method: "DELETE", path: "/catalog/items/food/" + foodID + "/aliases?alias=芎蕉"})
+	if resp.StatusCode != http.StatusConflict || decode[api.Error](t, resp).Code != "ALIAS_NOT_MANUAL" {
+		t.Errorf("刪食藥署俗名應回 409 ALIAS_NOT_MANUAL，得到 %d", resp.StatusCode)
+	}
+
+	resp = do(t, c, base, call{method: "DELETE", path: "/catalog/items/food/" + foodID + "/aliases?alias=黃香蕉"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("刪除手動別名 = %d", resp.StatusCode)
+	}
+	afterDel := decode[api.CatalogItem](t, resp)
+	if slices.Contains(afterDel.Aliases, "黃香蕉") || afterDel.ManualAliases == nil || len(*afterDel.ManualAliases) != 0 {
+		t.Errorf("刪除後應移除黃香蕉：aliases=%v manual=%v", afterDel.Aliases, afterDel.ManualAliases)
+	}
+
+	resp = do(t, c, base, call{method: "DELETE", path: "/catalog/items/food/" + foodID + "/aliases?alias=黃香蕉"})
+	if resp.StatusCode != http.StatusNotFound || decode[api.Error](t, resp).Code != "ALIAS_NOT_FOUND" {
+		t.Errorf("重刪應回 404 ALIAS_NOT_FOUND，得到 %d", resp.StatusCode)
+	}
+
+	// 5. Python 對照端點：found=true（含英文名、廢棄率、資料類別）與 found=false
 	resp = do(t, c, base, call{method: "GET", path: "/catalog/items/food/" + foodID + "/python"})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("python = %d", resp.StatusCode)
 	}
 	py := decode[api.PythonCatalogItemResponse](t, resp)
-	if !py.Found || py.Item == nil || py.Item.Name != "香蕉" || py.Item.Per100.TransFatG != nil {
+	if !py.Found || py.Item == nil || py.Item.Name != "香蕉" || py.Item.Per100.TransFatG != nil ||
+		py.Item.NameEn == nil || *py.Item.NameEn != "Banana" ||
+		py.Item.RefuseRate == nil || *py.Item.RefuseRate != "38" ||
+		py.Item.DataCategory == nil || *py.Item.DataCategory != api.SampleBasic {
 		t.Errorf("Python 回傳 = %+v", py)
 	}
 

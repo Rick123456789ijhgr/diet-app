@@ -78,8 +78,8 @@ func TestItemRepositoryMatchesViews(t *testing.T) {
 
 	bare := addProduct("00000000000055", "無標示產品", nil, "g", nil)
 
-	food := insertID(`INSERT INTO foods (source, source_code, source_version, name, category, energy_kcal, protein_g, trans_fat_g)
-		VALUES ('fda_tw', 'A0100101', '2026-10-05', '白飯', '穀物類', 183, 3.1, 0.015)`)
+	food := insertID(`INSERT INTO foods (source, source_code, source_version, name, name_en, category, data_category, refuse_rate, energy_kcal, protein_g, trans_fat_g)
+		VALUES ('fda_tw', 'A0100101', '2026-10-05', '白飯', 'White rice', '穀物類', 'sample_basic', 0, 183, 3.1, 0.015)`)
 	oldFood := insertID(`INSERT INTO foods (source, source_code, source_version, name, energy_kcal, superseded_at)
 		VALUES ('fda_tw', 'A0100101', '2026-07-01', '白飯', 180, now())`)
 
@@ -91,11 +91,14 @@ func TestItemRepositoryMatchesViews(t *testing.T) {
 	type viewRow struct {
 		ref          product.ItemRef
 		name         string
+		nameEn       *string
 		brand        *string
 		category     *string
+		dataCategory *string
 		gtin         *string
 		unit         string
 		serving      *string
+		refuseRate   *string
 		nutrients    [8]*string
 		per100Source *string
 	}
@@ -103,7 +106,7 @@ func TestItemRepositoryMatchesViews(t *testing.T) {
 		SELECT item_kind, item_id::text, name, brand, category, gtin, unit, serving_size::text,
 		       energy_kcal::text, protein_g::text, fat_g::text, saturated_fat_g::text,
 		       trans_fat_g::text, carbohydrate_g::text, sugar_g::text, sodium_mg::text,
-		       per_100_source
+		       per_100_source, name_en, refuse_rate::text, data_category
 		FROM ai_food_items_v1`)
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +119,7 @@ func TestItemRepositoryMatchesViews(t *testing.T) {
 		if err := rows.Scan(&kind, &r.ref.ID, &r.name, &r.brand, &r.category, &r.gtin, &r.unit, &r.serving,
 			&r.nutrients[0], &r.nutrients[1], &r.nutrients[2], &r.nutrients[3],
 			&r.nutrients[4], &r.nutrients[5], &r.nutrients[6], &r.nutrients[7],
-			&r.per100Source); err != nil {
+			&r.per100Source, &r.nameEn, &r.refuseRate, &r.dataCategory); err != nil {
 			t.Fatal(err)
 		}
 		r.ref.Kind = product.ItemKind(kind)
@@ -153,12 +156,13 @@ func TestItemRepositoryMatchesViews(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Item(%+v)：%v", vr.ref, err)
 		}
-		if got.Name != vr.name || got.Brand != str(vr.brand) || got.Category != str(vr.category) ||
+		if got.Name != vr.name || got.NameEn != str(vr.nameEn) || got.Brand != str(vr.brand) || got.Category != str(vr.category) ||
+			string(got.DataCategory) != str(vr.dataCategory) ||
 			got.GTIN != str(vr.gtin) || got.Unit != vr.unit || string(got.Per100Source) != str(vr.per100Source) {
 			t.Errorf("%+v 基本欄位與 view 不符：got=%+v view=%+v", vr.ref, got, vr)
 		}
-		if !sameNumber(t, vr.serving, got.ServingSize) {
-			t.Errorf("%+v serving_size：got=%q view=%q", vr.ref, got.ServingSize, str(vr.serving))
+		if !sameNumber(t, vr.serving, got.ServingSize) || !sameNumber(t, vr.refuseRate, got.RefuseRate) {
+			t.Errorf("%+v serving_size/refuse_rate：got=(%q,%q) view=(%q,%q)", vr.ref, got.ServingSize, got.RefuseRate, str(vr.serving), str(vr.refuseRate))
 		}
 		gotVals := [8]string{
 			got.Per100.EnergyKcal, got.Per100.ProteinG, got.Per100.FatG, got.Per100.SaturatedFatG,
@@ -282,6 +286,26 @@ func TestItemRepositoryAddAlias(t *testing.T) {
 		if err := svc.AddAlias(ctx, ref, "某別名", user); !errors.Is(err, product.ErrNotFound) {
 			t.Errorf("AddAlias(%+v) = %v, want ErrNotFound", ref, err)
 		}
+	}
+
+	// 寫入一筆食藥署俗名別名，驗證只能刪除 manual 別名、不可刪 fda_common_name
+	if _, err := conn.Exec(ctx, `INSERT INTO food_aliases (food_id, alias, normalized, source) VALUES ($1, '食藥署俗名', '食藥署俗名', 'fda_common_name')`, food); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteAlias(ctx, foodRef, "食藥署俗名"); !errors.Is(err, product.ErrAliasNotManual) {
+		t.Errorf("刪除食藥署俗名應回 ErrAliasNotManual，得到 %v", err)
+	}
+	if err := svc.DeleteAlias(ctx, foodRef, "白 米 飯"); err != nil {
+		t.Fatalf("刪除手動別名失敗：%v", err)
+	}
+	if got, err := svc.Item(ctx, foodRef); err != nil || slices.Contains(got.Aliases, "白米飯") || !slices.Contains(got.Aliases, "食藥署俗名") {
+		t.Errorf("刪除後別名狀態不符：%v err=%v", got.Aliases, err)
+	}
+	if err := svc.DeleteAlias(ctx, foodRef, "白米飯"); !errors.Is(err, product.ErrAliasNotFound) {
+		t.Errorf("重刪不存在別名應回 ErrAliasNotFound，得到 %v", err)
+	}
+	if err := svc.DeleteAlias(ctx, product.ItemRef{Kind: product.KindFood, ID: oldFood}, "白米飯"); !errors.Is(err, product.ErrNotFound) {
+		t.Errorf("已取代食物刪除別名應回 ErrNotFound，得到 %v", err)
 	}
 }
 

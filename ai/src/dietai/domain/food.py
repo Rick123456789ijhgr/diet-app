@@ -24,6 +24,9 @@ Unit = Literal["g", "ml"]
 Per100Source = Literal["label", "derived_from_serving", "fda_tw"]
 """每 100 營養值的來源：標示的每 100 欄、由每份欄換算、食藥署資料。"""
 
+FoodDataCategory = Literal["sample_basic", "sample_average"]
+"""食藥署食物的資料類別：``sample_basic``＝樣品基本資料、``sample_average``＝樣品平均值。"""
+
 NUTRIENT_FIELDS = (
     "energy_kcal",
     "protein_g",
@@ -73,11 +76,14 @@ class FoodItem(BaseModel):
     kind: ItemKind
     id: UUID
     name: str = Field(min_length=1)
+    name_en: str | None = Field(default=None, min_length=1)
     brand: str | None = None
     category: str | None = None
+    data_category: FoodDataCategory | None = None
     gtin: str | None = Field(default=None, pattern=r"^[0-9]{14}$")
     unit: Unit
     serving_size: Decimal | None = Field(default=None, gt=0)
+    refuse_rate: Decimal | None = Field(default=None, ge=0, le=100)
     per_100: Per100Nutrients = Per100Nutrients()
     per_100_source: Per100Source | None = None
     aliases: tuple[str, ...] = ()
@@ -94,6 +100,12 @@ class FoodItem(BaseModel):
                 raise ValueError("產品（product）須有 gtin")
             if self.category is not None:
                 raise ValueError("產品（product）沒有 category")
+            if (
+                self.name_en is not None
+                or self.refuse_rate is not None
+                or self.data_category is not None
+            ):
+                raise ValueError("產品（product）沒有 name_en、refuse_rate、data_category")
             if self.per_100_source == "fda_tw":
                 raise ValueError("產品（product）的 per_100_source 不可為 fda_tw")
             if self.per_100_source == "derived_from_serving" and self.serving_size is None:

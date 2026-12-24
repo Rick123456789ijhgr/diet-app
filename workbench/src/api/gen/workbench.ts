@@ -695,7 +695,13 @@ export interface paths {
          *     同一品項已有相同正規化別名時回 409 ALIAS_EXISTS；空白或正規化後為空回 400 INVALID_ALIAS。
          */
         post: operations["addCatalogAlias"];
-        delete?: never;
+        /**
+         * 刪除品項的一筆手動別名（僅限 source = manual）
+         * @description 由 Go 以 product.NormalizeAlias 正規化後比對該品項的別名並刪除；
+         *     只能刪除手動新增的別名（source = manual），食藥署匯入的俗名別名回 409 ALIAS_NOT_MANUAL；
+         *     品項或別名不存在回 404（NOT_FOUND 或 ALIAS_NOT_FOUND）；空白或正規化後為空回 400 INVALID_ALIAS。
+         */
+        delete: operations["deleteCatalogAlias"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1309,6 +1315,11 @@ export interface components {
          * @enum {string}
          */
         CatalogPer100Source: "label" | "derived_from_serving" | "fda_tw";
+        /**
+         * @description sample_basic＝樣品基本資料、sample_average＝樣品平均值（食藥署食物才有）
+         * @enum {string}
+         */
+        CatalogFoodDataCategory: "sample_basic" | "sample_average";
         /** @description 每 100 公克（或毫升）的八項營養素；十進位字串，省略表示缺值（NULL，不是 0） */
         CatalogPer100: {
             energy_kcal?: string;
@@ -1325,19 +1336,26 @@ export interface components {
             /** @description 品項 UUID */
             id: string;
             name: string;
+            /** @description 樣品英文名稱（食藥署食物才有） */
+            name_en?: string;
             /** @description 品牌（產品才有） */
             brand?: string;
             /** @description 食品分類（食藥署食物才有） */
             category?: string;
+            data_category?: components["schemas"]["CatalogFoodDataCategory"];
             /** @description 14 碼標準條碼（產品才有） */
             gtin?: string;
             unit: components["schemas"]["ContentUnit"];
             /** @description 每份量（十進位字串，單位同 unit） */
             serving_size?: string;
+            /** @description 廢棄率百分比 0–100（十進位字串，食藥署食物才有） */
+            refuse_rate?: string;
             per_100: components["schemas"]["CatalogPer100"];
             per_100_source?: components["schemas"]["CatalogPer100Source"];
             /** @description 品名別名原樣 */
             aliases: string[];
+            /** @description 手動新增的別名原樣（source = manual，可從工作台刪除）；Python 對照回應省略此欄 */
+            manual_aliases?: string[];
         };
         CatalogSearchResponse: {
             items: components["schemas"]["CatalogItem"][];
@@ -2662,6 +2680,47 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             /** @description 這個品項已有相同的正規化別名（ALIAS_EXISTS） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["DbUnavailable"];
+        };
+    };
+    deleteCatalogAlias: {
+        parameters: {
+            query: {
+                /** @description 要刪除的手動別名原樣（後端會經 NormalizeAlias 比對） */
+                alias: string;
+            };
+            header?: never;
+            path: {
+                /** @description 品項種類（product 或 food） */
+                kind: components["parameters"]["CatalogItemKind"];
+                /** @description 品項 UUID */
+                item_id: components["parameters"]["CatalogItemId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已刪除別名；回傳更新後的品項 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description 此別名為食藥署匯入俗名，不可手動刪除（ALIAS_NOT_MANUAL） */
             409: {
                 headers: {
                     [name: string]: unknown;
