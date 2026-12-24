@@ -60,8 +60,8 @@ func TestFoodCatalogViews(t *testing.T) {
 	facts(noServing, "per_serving", "1", false)
 	bare := product("00000000000048", "g", nil)
 
-	food := id(`INSERT INTO foods (source, source_code, source_version, name, category, energy_kcal, protein_g, trans_fat_g)
-		VALUES ('fda_tw', 'A0100101', '2026-10-05', '白飯', '穀物類', 183, 3.1, 0.015)`)
+	food := id(`INSERT INTO foods (source, source_code, source_version, name, name_en, category, data_category, refuse_rate, energy_kcal, protein_g, trans_fat_g)
+		VALUES ('fda_tw', 'A0100101', '2026-10-05', '白飯', 'White rice', '穀物類', 'sample_basic', 0, 183, 3.1, 0.015)`)
 	oldFood := id(`INSERT INTO foods (source, source_code, source_version, name, energy_kcal, superseded_at)
 		VALUES ('fda_tw', 'A0100101', '2026-07-01', '白飯', 180, now())`)
 	exec(`INSERT INTO food_aliases (product_id, alias, normalized, source, created_by) VALUES ($1, '優酪乳', '優酪乳', 'manual', $2)`, label, user)
@@ -69,12 +69,13 @@ func TestFoodCatalogViews(t *testing.T) {
 	exec(`INSERT INTO food_aliases (food_id, alias, normalized, source) VALUES ($1, '舊名', '舊名', 'fda_common_name')`, oldFood)
 
 	type row struct {
-		kind, unit           string
-		energy, trans, sugar *string
-		source               *string
+		kind, unit                       string
+		energy, trans, sugar             *string
+		source                           *string
+		nameEn, refuseRate, dataCategory *string
 	}
 	rows, err := conn.Query(ctx, `SELECT item_kind, item_id::text, unit, energy_kcal::text, trans_fat_g::text,
-		sugar_g::text, per_100_source FROM ai_food_items_v1`)
+		sugar_g::text, per_100_source, name_en, refuse_rate::text, data_category FROM ai_food_items_v1`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,7 @@ func TestFoodCatalogViews(t *testing.T) {
 	for rows.Next() {
 		var r row
 		var itemID string
-		if err := rows.Scan(&r.kind, &itemID, &r.unit, &r.energy, &r.trans, &r.sugar, &r.source); err != nil {
+		if err := rows.Scan(&r.kind, &itemID, &r.unit, &r.energy, &r.trans, &r.sugar, &r.source, &r.nameEn, &r.refuseRate, &r.dataCategory); err != nil {
 			t.Fatal(err)
 		}
 		got[itemID] = r
@@ -111,8 +112,13 @@ func TestFoodCatalogViews(t *testing.T) {
 			t.Errorf("%s：得到 kind=%s unit=%s source=%q energy=%q", tt.name, r.kind, r.unit, str(r.source), str(r.energy))
 		}
 	}
-	if r := got[food]; r.sugar != nil || !sameNumber(t, r.trans, "0.015") {
-		t.Errorf("食物缺值應為 NULL、不捨入：sugar=%q trans=%q", str(r.sugar), str(r.trans))
+	if r := got[food]; r.sugar != nil || !sameNumber(t, r.trans, "0.015") ||
+		str(r.nameEn) != "White rice" || !sameNumber(t, r.refuseRate, "0") || str(r.dataCategory) != "sample_basic" {
+		t.Errorf("食物缺值與新增欄位不符：sugar=%q trans=%q name_en=%q refuse=%q data_category=%q",
+			str(r.sugar), str(r.trans), str(r.nameEn), str(r.refuseRate), str(r.dataCategory))
+	}
+	if r := got[label]; r.nameEn != nil || r.refuseRate != nil || r.dataCategory != nil {
+		t.Errorf("產品不應有食物專用欄位：%+v", r)
 	}
 
 	var aliases []string
@@ -142,6 +148,7 @@ func TestFoodCatalogViews(t *testing.T) {
 		`INSERT INTO food_aliases (food_id, alias, normalized, source) VALUES ('` + food + `', '白 米 飯', '白米飯', 'manual')`,
 		`INSERT INTO foods (source, source_code, source_version, name, energy_kcal) VALUES ('fda_tw', 'A0100101', 'v3', '白飯', 1)`,
 		`INSERT INTO foods (source, source_code, source_version, name, energy_kcal) VALUES ('fda_tw', 'B1', 'v1', '負數', -1)`,
+		`INSERT INTO foods (source, source_code, source_version, name, data_category) VALUES ('fda_tw', 'B2', 'v1', '錯類別', 'other')`,
 	} {
 		if _, err := conn.Exec(ctx, sql); err == nil {
 			t.Errorf("應被拒絕：%s", sql)
@@ -173,7 +180,7 @@ func TestFoodCatalogViews(t *testing.T) {
 	exec(`RESET ROLE`)
 }
 
-// down 可執行，且之後能再套用 up（角色是整個 PostgreSQL 共用的，重複建立不能失敗）。
+// down 可執行，且之後能再套用 up（000004 與 000003 皆可乾淨降版再升版；角色重複建立不能失敗）。
 func TestFoodCatalogDownUp(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, createTestDatabase(t))
@@ -182,7 +189,12 @@ func TestFoodCatalogDownUp(t *testing.T) {
 	}
 	defer conn.Close(ctx)
 	dir := filepath.Join("..", "..", "..", "db", "migrations")
-	for _, f := range []string{"000003_food_catalog.down.sql", "000003_food_catalog.up.sql"} {
+	for _, f := range []string{
+		"000004_food_catalog_fields.down.sql",
+		"000003_food_catalog.down.sql",
+		"000003_food_catalog.up.sql",
+		"000004_food_catalog_fields.up.sql",
+	} {
 		b, err := os.ReadFile(filepath.Join(dir, f))
 		if err != nil {
 			t.Fatal(err)
@@ -192,7 +204,7 @@ func TestFoodCatalogDownUp(t *testing.T) {
 		}
 	}
 	var n int
-	if err := conn.QueryRow(ctx, `SELECT count(*) FROM ai_food_items_v1`).Scan(&n); err != nil {
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM ai_food_items_v1 WHERE data_category IS NULL`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 }

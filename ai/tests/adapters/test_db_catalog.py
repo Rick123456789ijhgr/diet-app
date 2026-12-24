@@ -162,6 +162,9 @@ def test_items_and_get_with_fake_connection() -> None:
             Decimal("15.60"),
             Decimal("1.00"),
             "fda_tw",
+            "Banana",
+            Decimal("38.00"),
+            "sample_basic",
         ),
         (
             "product",
@@ -181,6 +184,9 @@ def test_items_and_get_with_fake_connection() -> None:
             Decimal("4.8000000000000000"),
             Decimal("640.0000000000000000"),
             "derived_from_serving",
+            None,
+            None,
+            None,
         ),
     ]
     alias_rows: list[tuple[Any, ...]] = [
@@ -200,6 +206,8 @@ def test_items_and_get_with_fake_connection() -> None:
 
     banana, cracker = items
     assert banana.kind == "food" and banana.per_100.trans_fat_g is None
+    assert banana.name_en == "Banana" and str(banana.refuse_rate) == "38"
+    assert banana.data_category == "sample_basic"
     assert banana.aliases == ("芎蕉",)
     assert cracker.kind == "product" and str(cracker.per_100.energy_kcal) == "480"
     assert cracker.aliases == ("餅乾",)
@@ -244,6 +252,9 @@ def test_invalid_view_row_rejected() -> None:
         "g",
         None,
         *(None for _ in range(8)),
+        None,
+        None,
+        None,
         None,
     )
     conn = _FakeConnection([("FROM ai_food_items_v1", [bad_row]), ("FROM ai_food_aliases_v1", [])])
@@ -352,15 +363,26 @@ def _seed_sample_and_superseded(conn: Any, sample: InMemoryCatalog) -> UUID:
                 cur.execute(
                     """
                     INSERT INTO foods (
-                        id, source, source_code, source_version, name, category,
+                        id, source, source_code, source_version, name, name_en, category,
+                        data_category, refuse_rate,
                         energy_kcal, protein_g, fat_g, saturated_fat_g,
                         trans_fat_g, carbohydrate_g, sugar_g, sodium_mg
                     ) VALUES (
-                        %s, 'fda_tw', %s, '2026-10-05', %s, %s,
+                        %s, 'fda_tw', %s, '2026-10-05', %s, %s, %s,
+                        %s, %s,
                         %s, %s, %s, %s, %s, %s, %s, %s
                     )
                     """,
-                    (item.id, f"F{idx:04d}", item.name, item.category, *vals),
+                    (
+                        item.id,
+                        f"F{idx:04d}",
+                        item.name,
+                        item.name_en,
+                        item.category,
+                        item.data_category,
+                        item.refuse_rate,
+                        *vals,
+                    ),
                 )
                 for alias in item.aliases:
                     cur.execute(

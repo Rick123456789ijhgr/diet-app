@@ -37,6 +37,16 @@ func TestItemValidate(t *testing.T) {
 		{"產品標示每 100、ml", func(it *Item) { it.Unit, it.Per100Source, it.Per100 = "ml", SourceLabel, full("1") }, false, true},
 		{"產品由每份換算", func(it *Item) { it.Per100Source, it.ServingSize, it.Per100 = SourceDerivedFromServing, "25", full("1") }, false, true},
 		{"食物有缺值", func(it *Item) { it.Per100 = Per100{EnergyKcal: "183"} }, true, true},
+		{"食物含英文名與廢棄率與類別", func(it *Item) {
+			it.NameEn, it.RefuseRate, it.DataCategory = "Banana", "38.5", DataCategorySampleBasic
+		}, true, true},
+		{"食物為樣品平均值", func(it *Item) { it.DataCategory = DataCategorySampleAverage }, true, true},
+		{"食物廢棄率超過 100", func(it *Item) { it.RefuseRate = "100.1" }, true, false},
+		{"食物廢棄率為負", func(it *Item) { it.RefuseRate = "-1" }, true, false},
+		{"食物資料類別不明", func(it *Item) { it.DataCategory = "other" }, true, false},
+		{"產品不可有英文名", func(it *Item) { it.NameEn = "Tea" }, false, false},
+		{"產品不可有廢棄率", func(it *Item) { it.RefuseRate = "5" }, false, false},
+		{"產品不可有資料類別", func(it *Item) { it.DataCategory = DataCategorySampleBasic }, false, false},
 		{"種類不明", func(it *Item) { it.Ref.Kind = "dish" }, false, false},
 		{"ID 不是 UUID", func(it *Item) { it.Ref.ID = "p1" }, false, false},
 		{"ID 大寫", func(it *Item) { it.Ref.ID = strings.ToUpper(productID) }, false, false},
@@ -112,6 +122,7 @@ func (b badRepo) Search(context.Context, SearchFilter, string) (SearchResult, er
 	return SearchResult{Items: []Item{b.it}, Total: 1}, nil
 }
 func (b badRepo) AddAlias(context.Context, ItemRef, string, string, string) error { return nil }
+func (b badRepo) DeleteAlias(context.Context, ItemRef, string) error              { return nil }
 
 func TestItemServiceRejectsBadData(t *testing.T) {
 	it := validFood()
@@ -224,6 +235,28 @@ func TestItemServiceAddAlias(t *testing.T) {
 	// 建立者 ID 格式不對
 	if err := svc.AddAlias(ctx, food.Ref, "新別名", "not-a-uuid"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("建立者 ID 不合法應回傳錯誤，得到 %v", err)
+	}
+
+	// 刪除手動別名成功（可用不同空白寫法比對）
+	if err := svc.DeleteAlias(ctx, food.Ref, " 米 飯 "); err != nil {
+		t.Fatalf("刪除手動別名：%v", err)
+	}
+	gotAfter, _ := svc.Item(ctx, food.Ref)
+	if !slices.Equal(gotAfter.Aliases, []string{"白米飯"}) || len(gotAfter.ManualAliases) != 0 {
+		t.Errorf("刪除後別名 = %v manual=%v", gotAfter.Aliases, gotAfter.ManualAliases)
+	}
+
+	// 刪除食藥署俗名別名 → ErrAliasNotManual
+	if err := svc.DeleteAlias(ctx, food.Ref, "白米飯"); !errors.Is(err, ErrAliasNotManual) {
+		t.Errorf("刪除食藥署俗名應回 ErrAliasNotManual，得到 %v", err)
+	}
+	// 刪除不存在的別名 → ErrAliasNotFound
+	if err := svc.DeleteAlias(ctx, food.Ref, "不存在別名"); !errors.Is(err, ErrAliasNotFound) {
+		t.Errorf("刪除不存在別名應回 ErrAliasNotFound，得到 %v", err)
+	}
+	// 空白別名 → ErrInvalidAlias
+	if err := svc.DeleteAlias(ctx, food.Ref, "   "); !errors.Is(err, ErrInvalidAlias) {
+		t.Errorf("空白刪除應回 ErrInvalidAlias，得到 %v", err)
 	}
 }
 

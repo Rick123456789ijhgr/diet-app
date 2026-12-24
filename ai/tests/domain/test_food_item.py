@@ -48,6 +48,10 @@ def test_frozen():
         {"gtin": "00000000000017"},
         {"unit": "ml"},
         {"per_100_source": "label"},
+        {"refuse_rate": "-1"},
+        {"refuse_rate": "100.1"},
+        {"data_category": "other"},
+        {"name_en": ""},
     ],
 )
 def test_food_restrictions(kw):
@@ -61,6 +65,9 @@ def test_food_restrictions(kw):
         {"gtin": None},
         {"gtin": "4710000000000"},  # 不是 14 碼
         {"category": "飲料類"},
+        {"name_en": "Green tea"},
+        {"refuse_rate": "5"},
+        {"data_category": "sample_basic"},
         {"per_100_source": "fda_tw", "per_100": FULL},
         {"per_100_source": "derived_from_serving", "per_100": FULL},  # 缺 serving_size
         {"per_100_source": None, "per_100": {"energy_kcal": "1"}},  # 沒有標示卻有數值
@@ -81,3 +88,10 @@ def test_product_variants_accepted():
 def test_unknown_field_rejected():
     with pytest.raises(ValidationError):
         food(price="30")
+
+
+def test_food_extra_fields_accepted():
+    item = food(name_en="Banana", refuse_rate="38.5", data_category="sample_average")
+    assert item.name_en == "Banana"
+    assert item.refuse_rate == Decimal("38.5")
+    assert item.data_category == "sample_average"

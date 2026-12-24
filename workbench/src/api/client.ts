@@ -42,6 +42,7 @@ export type NutritionIssue = Schemas['NutritionIssue']
 // 產品資料庫檢視（模組三 Phase 5）
 export type CatalogItemKind = Schemas['CatalogItemKind']
 export type CatalogPer100Source = Schemas['CatalogPer100Source']
+export type CatalogFoodDataCategory = Schemas['CatalogFoodDataCategory']
 export type CatalogPer100 = Schemas['CatalogPer100']
 export type CatalogItem = Schemas['CatalogItem']
 export type CatalogSearchResponse = Schemas['CatalogSearchResponse']

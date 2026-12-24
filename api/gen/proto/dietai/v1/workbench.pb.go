@@ -2501,6 +2501,9 @@ type CatalogItem struct {
 	Per_100       *CatalogPer100         `protobuf:"bytes,9,opt,name=per_100,json=per100,proto3" json:"per_100,omitempty"`
 	Per_100Source *string                `protobuf:"bytes,10,opt,name=per_100_source,json=per100Source,proto3,oneof" json:"per_100_source,omitempty"` // label／derived_from_serving／fda_tw
 	Aliases       []string               `protobuf:"bytes,11,rep,name=aliases,proto3" json:"aliases,omitempty"`
+	NameEn        *string                `protobuf:"bytes,12,opt,name=name_en,json=nameEn,proto3,oneof" json:"name_en,omitempty"`                   // 樣品英文名稱（食藥署食物才有）
+	RefuseRate    *string                `protobuf:"bytes,13,opt,name=refuse_rate,json=refuseRate,proto3,oneof" json:"refuse_rate,omitempty"`       // 廢棄率百分比 0–100（十進位字串，食藥署食物才有）
+	DataCategory  *string                `protobuf:"bytes,14,opt,name=data_category,json=dataCategory,proto3,oneof" json:"data_category,omitempty"` // sample_basic／sample_average（食藥署食物才有）
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2610,6 +2613,27 @@ func (x *CatalogItem) GetAliases() []string {
 		return x.Aliases
 	}
 	return nil
+}
+
+func (x *CatalogItem) GetNameEn() string {
+	if x != nil && x.NameEn != nil {
+		return *x.NameEn
+	}
+	return ""
+}
+
+func (x *CatalogItem) GetRefuseRate() string {
+	if x != nil && x.RefuseRate != nil {
+		return *x.RefuseRate
+	}
+	return ""
+}
+
+func (x *CatalogItem) GetDataCategory() string {
+	if x != nil && x.DataCategory != nil {
+		return *x.DataCategory
+	}
+	return ""
 }
 
 type GetCatalogItemResponse struct {
@@ -2833,7 +2857,7 @@ const file_dietai_v1_workbench_proto_rawDesc = "" +
 	"\n" +
 	"\b_sugar_gB\f\n" +
 	"\n" +
-	"_sodium_mg\"\x92\x03\n" +
+	"_sodium_mg\"\xae\x04\n" +
 	"\vCatalogItem\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x12\n" +
@@ -2846,12 +2870,20 @@ const file_dietai_v1_workbench_proto_rawDesc = "" +
 	"\aper_100\x18\t \x01(\v2\x18.dietai.v1.CatalogPer100R\x06per100\x12)\n" +
 	"\x0eper_100_source\x18\n" +
 	" \x01(\tH\x04R\fper100Source\x88\x01\x01\x12\x18\n" +
-	"\aaliases\x18\v \x03(\tR\aaliasesB\b\n" +
+	"\aaliases\x18\v \x03(\tR\aaliases\x12\x1c\n" +
+	"\aname_en\x18\f \x01(\tH\x05R\x06nameEn\x88\x01\x01\x12$\n" +
+	"\vrefuse_rate\x18\r \x01(\tH\x06R\n" +
+	"refuseRate\x88\x01\x01\x12(\n" +
+	"\rdata_category\x18\x0e \x01(\tH\aR\fdataCategory\x88\x01\x01B\b\n" +
 	"\x06_brandB\v\n" +
 	"\t_categoryB\a\n" +
 	"\x05_gtinB\x0f\n" +
 	"\r_serving_sizeB\x11\n" +
-	"\x0f_per_100_source\"Z\n" +
+	"\x0f_per_100_sourceB\n" +
+	"\n" +
+	"\b_name_enB\x0e\n" +
+	"\f_refuse_rateB\x10\n" +
+	"\x0e_data_category\"Z\n" +
 	"\x16GetCatalogItemResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x12*\n" +
 	"\x04item\x18\x02 \x01(\v2\x16.dietai.v1.CatalogItemR\x04item2\xb1\r\n" +

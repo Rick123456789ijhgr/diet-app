@@ -64,6 +64,8 @@ export const ERROR_TEXT: Record<string, string> = {
   UNSUPPORTED_IMAGE: '不支援的影像格式（請用 JPEG 或 PNG）',
   // 產品資料庫（模組三 Phase 5）
   ALIAS_EXISTS: '這個品項已經有相同的別名',
+  ALIAS_NOT_FOUND: '找不到這個別名',
+  ALIAS_NOT_MANUAL: '食藥署匯入的俗名別名不可刪除，只能刪除手動別名',
   INVALID_ALIAS: '別名不可為空',
   AI_NOT_DEV_MODE: 'Python 服務未以開發模式啟動（WORKBENCH_DEV_TOOLS=1）',
 }
@@ -173,6 +175,12 @@ export const PER_100_SOURCE_TEXT: Record<string, string> = {
   label: '標示每 100',
   derived_from_serving: '由每份換算',
   fda_tw: '食藥署資料',
+}
+
+/** 食藥署食物資料類別（CatalogFoodDataCategory）。 */
+export const FOOD_DATA_CATEGORY_TEXT: Record<string, string> = {
+  sample_basic: '樣品基本資料',
+  sample_average: '樣品平均值',
 }
 
 /** 營養素（Nutrients 的欄位）與單位。 */
@@ -297,3 +305,4 @@ export const labelFieldText = (f: string) => LABEL_FIELD_TEXT[f] ?? f
 export const labelColumnText = (c: string) => LABEL_COLUMN_TEXT[c] ?? c
 export const catalogKindText = (k: string) => CATALOG_KIND_TEXT[k] ?? k
 export const per100SourceText = (s: string) => PER_100_SOURCE_TEXT[s] ?? s
+export const foodDataCategoryText = (c: string) => FOOD_DATA_CATEGORY_TEXT[c] ?? c

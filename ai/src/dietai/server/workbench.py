@@ -573,6 +573,12 @@ def _catalog_item_proto(item: FoodItem) -> workbench_pb2.CatalogItem:
         msg.serving_size = str(item.serving_size)
     if item.per_100_source is not None:
         msg.per_100_source = item.per_100_source
+    if item.name_en is not None:
+        msg.name_en = item.name_en
+    if item.refuse_rate is not None:
+        msg.refuse_rate = str(item.refuse_rate)
+    if item.data_category is not None:
+        msg.data_category = item.data_category
     return msg
 
 

@@ -30,9 +30,19 @@ describe('catalogDiff', () => {
   it('缺值（undefined）與 "0" 視為不同，並列出所有差異欄位', () => {
     const py: CatalogItem = {
       ...banana,
+      name_en: 'Banana',
+      data_category: 'sample_average',
+      refuse_rate: '38',
       per_100: { ...banana.per_100, energy_kcal: '86', trans_fat_g: '0' },
       aliases: ['芎蕉'],
     }
-    expect(catalogDiff(banana, py)).toEqual(['每 100 熱量', '每 100 反式脂肪', '別名'])
+    expect(catalogDiff(banana, py)).toEqual([
+      '英文名',
+      '資料類別',
+      '廢棄率',
+      '每 100 熱量',
+      '每 100 反式脂肪',
+      '別名',
+    ])
   })
 })

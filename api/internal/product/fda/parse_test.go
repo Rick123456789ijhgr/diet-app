@@ -50,7 +50,7 @@ func TestParseBasicAndUnits(t *testing.T) {
 	rice := foods[0]
 	if rice.SourceCode != "A0100101" || rice.Name != "白飯" || rice.NameEn != "White rice" ||
 		rice.Category != "穀物類" || rice.Description != "蓬萊米煮熟" || rice.RefuseRate != "0" ||
-		rice.DataCategory != "樣品基本資料" {
+		rice.DataCategory != product.DataCategorySampleBasic {
 		t.Errorf("白飯基本資料不符：%+v", rice)
 	}
 	wantRicePer100 := product.Per100{
@@ -71,7 +71,7 @@ func TestParseBasicAndUnits(t *testing.T) {
 	}
 
 	mango := foods[1]
-	if mango.SourceCode != "C0990101" || mango.DataCategory != "樣品平均值" || mango.RefuseRate != "32.5" {
+	if mango.SourceCode != "C0990101" || mango.DataCategory != product.DataCategorySampleAverage || mango.RefuseRate != "32.5" {
 		t.Errorf("芒果平均值基本資料不符：%+v", mango)
 	}
 	if mango.Per100.EnergyKcal != "50" || mango.Per100.TransFatG != "" || mango.Per100.SaturatedFatG != "0" || mango.Per100.SugarG != "11.2" {
@@ -170,6 +170,29 @@ func TestParseWarningsAndErrors(t *testing.T) {
 	// 3. 空檔 → error
 	if _, _, err := Parse(strings.NewReader("")); err == nil {
 		t.Error("空檔應回傳錯誤")
+	}
+
+	// 4. 未知資料類別 → 發警告並改存空字串（NULL）
+	unkCatCSV := testHeader + `水果類,未知類別,F02,怪果,,,,0,一般成分,修正熱量,kcal,10,,,,,` + "\n"
+	unkFoods, unkWarns, err := Parse(strings.NewReader(unkCatCSV))
+	if err != nil || len(unkFoods) != 1 || unkFoods[0].DataCategory != "" || len(unkWarns) != 1 {
+		t.Errorf("未知資料類別：foods=%+v warns=%v err=%v", unkFoods, unkWarns, err)
+	}
+}
+
+func TestValidateVersion(t *testing.T) {
+	good := []string{"2026-10-05", "  2026-01-01  ", "2024-02-29"}
+	for _, v := range good {
+		got, err := ValidateVersion(v)
+		if err != nil || got != strings.TrimSpace(v) {
+			t.Errorf("ValidateVersion(%q) = (%q, %v)", v, got, err)
+		}
+	}
+	bad := []string{"", "20261005", "2026-1-5", "v2", "2026-02-30", "2026/10/05", "2026-10-05T00:00:00Z"}
+	for _, v := range bad {
+		if _, err := ValidateVersion(v); err == nil {
+			t.Errorf("ValidateVersion(%q) 應拒絕", v)
+		}
 	}
 }
 

@@ -24,7 +24,7 @@ _ITEMS_COLUMNS = """
     item_kind, item_id, name, brand, category, gtin, unit, serving_size,
     energy_kcal, protein_g, fat_g, saturated_fat_g,
     trans_fat_g, carbohydrate_g, sugar_g, sodium_mg,
-    per_100_source
+    per_100_source, name_en, refuse_rate, data_category
 """
 
 _SELECT_ALL_ITEMS_SQL = f"""
@@ -145,7 +145,7 @@ def _row_to_food_item(row: tuple[Any, ...], aliases: Sequence[str]) -> FoodItem:
         *rest,
     ) = row
     nutrient_values = rest[:8]
-    (per_100_source,) = rest[8:]
+    per_100_source, name_en, refuse_rate, data_category = rest[8:]
     nutrients = {
         field: clean_decimal(val)
         for field, val in zip(NUTRIENT_FIELDS, nutrient_values, strict=True)
@@ -154,11 +154,14 @@ def _row_to_food_item(row: tuple[Any, ...], aliases: Sequence[str]) -> FoodItem:
         kind=kind,
         id=_as_uuid(item_id),
         name=name,
+        name_en=name_en,
         brand=brand,
         category=category,
+        data_category=data_category,
         gtin=gtin,
         unit=unit,
         serving_size=clean_decimal(serving_size),
+        refuse_rate=clean_decimal(refuse_rate),
         per_100=Per100Nutrients(**nutrients),
         per_100_source=per_100_source,
         aliases=tuple(aliases),

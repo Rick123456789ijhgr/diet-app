@@ -41,7 +41,7 @@ func (r itemRepo) productItem(ctx context.Context, id string) (product.Item, err
 	var it product.Item
 	var brand, serving, source *string
 	var v [8]*string
-	var aliases []string
+	var aliases, manualAliases []string
 	err := r.q.QueryRow(ctx, `
 		SELECT p.id::text, p.name, p.brand, p.gtin, p.content_unit, p.serving_size::text,
 		       v.energy_kcal::text, v.protein_g::text, v.fat_g::text, v.saturated_fat_g::text,
@@ -50,6 +50,11 @@ func (r itemRepo) productItem(ctx context.Context, id string) (product.Item, err
 		       COALESCE(ARRAY(
 		           SELECT a.alias FROM food_aliases a
 		           WHERE COALESCE(a.product_id, a.food_id) = p.id AND a.product_id = p.id
+		           ORDER BY a.created_at, a.id
+		       ), ARRAY[]::text[]),
+		       COALESCE(ARRAY(
+		           SELECT a.alias FROM food_aliases a
+		           WHERE COALESCE(a.product_id, a.food_id) = p.id AND a.product_id = p.id AND a.source = 'manual'
 		           ORDER BY a.created_at, a.id
 		       ), ARRAY[]::text[])
 		FROM products p
@@ -78,7 +83,7 @@ func (r itemRepo) productItem(ctx context.Context, id string) (product.Item, err
 		WHERE p.id = $1`, id).Scan(
 		&it.Ref.ID, &it.Name, &brand, &it.GTIN, &it.Unit, &serving,
 		&v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7],
-		&source, &aliases,
+		&source, &aliases, &manualAliases,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return product.Item{}, product.ErrNotFound
@@ -92,28 +97,34 @@ func (r itemRepo) productItem(ctx context.Context, id string) (product.Item, err
 	it.Per100Source = product.Per100Source(deref(source))
 	it.Per100 = scanPer100(v)
 	it.Aliases = aliases
+	it.ManualAliases = manualAliases
 	return it, nil
 }
 
 func (r itemRepo) foodItem(ctx context.Context, id string) (product.Item, error) {
 	var it product.Item
-	var category *string
+	var nameEn, category, dataCategory, refuseRate *string
 	var v [8]*string
-	var aliases []string
+	var aliases, manualAliases []string
 	err := r.q.QueryRow(ctx, `
-		SELECT f.id::text, f.name, f.category,
+		SELECT f.id::text, f.name, f.name_en, f.category, f.data_category, f.refuse_rate::text,
 		       f.energy_kcal::text, f.protein_g::text, f.fat_g::text, f.saturated_fat_g::text,
 		       f.trans_fat_g::text, f.carbohydrate_g::text, f.sugar_g::text, f.sodium_mg::text,
 		       COALESCE(ARRAY(
 		           SELECT a.alias FROM food_aliases a
 		           WHERE COALESCE(a.product_id, a.food_id) = f.id AND a.food_id = f.id
 		           ORDER BY a.created_at, a.id
+		       ), ARRAY[]::text[]),
+		       COALESCE(ARRAY(
+		           SELECT a.alias FROM food_aliases a
+		           WHERE COALESCE(a.product_id, a.food_id) = f.id AND a.food_id = f.id AND a.source = 'manual'
+		           ORDER BY a.created_at, a.id
 		       ), ARRAY[]::text[])
 		FROM foods f
 		WHERE f.id = $1 AND f.superseded_at IS NULL`, id).Scan(
-		&it.Ref.ID, &it.Name, &category,
+		&it.Ref.ID, &it.Name, &nameEn, &category, &dataCategory, &refuseRate,
 		&v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7],
-		&aliases,
+		&aliases, &manualAliases,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return product.Item{}, product.ErrNotFound
@@ -122,15 +133,19 @@ func (r itemRepo) foodItem(ctx context.Context, id string) (product.Item, error)
 		return product.Item{}, fmt.Errorf("pgstore: 查詢食物品項: %w", err)
 	}
 	it.Ref.Kind = product.KindFood
+	it.NameEn = deref(nameEn)
 	it.Category = deref(category)
+	it.DataCategory = product.FoodDataCategory(deref(dataCategory))
+	it.RefuseRate = deref(refuseRate)
 	it.Unit = "g"
 	it.Per100Source = product.SourceFDA
 	it.Per100 = scanPer100(v)
 	it.Aliases = aliases
+	it.ManualAliases = manualAliases
 	return it, nil
 }
 
-// Search 依品名、品牌、分類、條碼（原樣或 14 碼 GTIN）與別名（含正規化）搜尋目前有效的品項。
+// Search 依品名、英文名、品牌、分類、條碼（原樣或 14 碼 GTIN）與別名（含正規化）搜尋目前有效的品項。
 // 查詢基底直接讀取 ai_food_items_v1，確保每 100 換算與 view 完全一致，並以 LEFT JOIN products 取得原樣條碼。
 func (r itemRepo) Search(ctx context.Context, filter product.SearchFilter, normalizedQuery string) (product.SearchResult, error) {
 	qPattern := ""
@@ -142,7 +157,8 @@ func (r itemRepo) Search(ctx context.Context, filter product.SearchFilter, norma
 		normPattern = "%" + escapeLike(normalizedQuery) + "%"
 	}
 	rows, err := r.q.Query(ctx, `
-		SELECT i.item_kind, i.item_id::text, i.name, i.brand, i.category, i.gtin, i.unit, i.serving_size::text,
+		SELECT i.item_kind, i.item_id::text, i.name, i.name_en, i.brand, i.category, i.data_category,
+		       i.gtin, i.unit, i.serving_size::text, i.refuse_rate::text,
 		       i.energy_kcal::text, i.protein_g::text, i.fat_g::text, i.saturated_fat_g::text,
 		       i.trans_fat_g::text, i.carbohydrate_g::text, i.sugar_g::text, i.sodium_mg::text,
 		       i.per_100_source,
@@ -153,12 +169,21 @@ func (r itemRepo) Search(ctx context.Context, filter product.SearchFilter, norma
 		               OR (i.item_kind = 'food'    AND a.food_id = i.item_id))
 		           ORDER BY a.created_at, a.id
 		       ), ARRAY[]::text[]),
+		       COALESCE(ARRAY(
+		           SELECT a.alias FROM food_aliases a
+		           WHERE COALESCE(a.product_id, a.food_id) = i.item_id
+		             AND ((i.item_kind = 'product' AND a.product_id = i.item_id)
+		               OR (i.item_kind = 'food'    AND a.food_id = i.item_id))
+		             AND a.source = 'manual'
+		           ORDER BY a.created_at, a.id
+		       ), ARRAY[]::text[]),
 		       COUNT(*) OVER() AS total_count
 		FROM ai_food_items_v1 i
 		LEFT JOIN products p ON i.item_kind = 'product' AND p.id = i.item_id
 		WHERE ($1 = '' OR i.item_kind = $1)
 		  AND ($2 = ''
 		    OR i.name ILIKE $2 ESCAPE '\'
+		    OR COALESCE(i.name_en, '') ILIKE $2 ESCAPE '\'
 		    OR COALESCE(i.brand, '') ILIKE $2 ESCAPE '\'
 		    OR COALESCE(i.category, '') ILIKE $2 ESCAPE '\'
 		    OR COALESCE(i.gtin, '') ILIKE $2 ESCAPE '\'
@@ -185,25 +210,30 @@ func (r itemRepo) Search(ctx context.Context, filter product.SearchFilter, norma
 	for rows.Next() {
 		var it product.Item
 		var kind string
-		var brand, category, gtin, serving, source *string
+		var nameEn, brand, category, dataCategory, gtin, serving, refuseRate, source *string
 		var v [8]*string
-		var aliases []string
+		var aliases, manualAliases []string
 		var total int
 		if err := rows.Scan(
-			&kind, &it.Ref.ID, &it.Name, &brand, &category, &gtin, &it.Unit, &serving,
+			&kind, &it.Ref.ID, &it.Name, &nameEn, &brand, &category, &dataCategory,
+			&gtin, &it.Unit, &serving, &refuseRate,
 			&v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7],
-			&source, &aliases, &total,
+			&source, &aliases, &manualAliases, &total,
 		); err != nil {
 			return product.SearchResult{}, fmt.Errorf("pgstore: 讀取品項: %w", err)
 		}
 		it.Ref.Kind = product.ItemKind(kind)
+		it.NameEn = deref(nameEn)
 		it.Brand = deref(brand)
 		it.Category = deref(category)
+		it.DataCategory = product.FoodDataCategory(deref(dataCategory))
 		it.GTIN = deref(gtin)
 		it.ServingSize = deref(serving)
+		it.RefuseRate = deref(refuseRate)
 		it.Per100Source = product.Per100Source(deref(source))
 		it.Per100 = scanPer100(v)
 		it.Aliases = aliases
+		it.ManualAliases = manualAliases
 		res.Items = append(res.Items, it)
 		res.Total = total
 	}
@@ -253,6 +283,51 @@ func (r itemRepo) AddAlias(ctx context.Context, ref product.ItemRef, alias, norm
 	}
 	if tag.RowsAffected() == 0 {
 		return product.ErrNotFound
+	}
+	return nil
+}
+
+// DeleteAlias 刪除目前有效品項的一筆手動別名（僅限 source = 'manual'）。
+// 品項不存在（或食物已被取代）回傳 product.ErrNotFound；找不到該別名回傳 product.ErrAliasNotFound；
+// 非手動別名（source = 'fda_common_name'）回傳 product.ErrAliasNotManual。
+func (r itemRepo) DeleteAlias(ctx context.Context, ref product.ItemRef, normalized string) error {
+	if !validID(ref.ID) {
+		return product.ErrNotFound
+	}
+	var existsSQL, findAliasSQL string
+	switch ref.Kind {
+	case product.KindProduct:
+		existsSQL = `SELECT EXISTS (SELECT 1 FROM products WHERE id = $1)`
+		findAliasSQL = `SELECT id::text, source FROM food_aliases
+		                WHERE COALESCE(product_id, food_id) = $1 AND product_id = $1 AND normalized = $2`
+	case product.KindFood:
+		existsSQL = `SELECT EXISTS (SELECT 1 FROM foods WHERE id = $1 AND superseded_at IS NULL)`
+		findAliasSQL = `SELECT id::text, source FROM food_aliases
+		                WHERE COALESCE(product_id, food_id) = $1 AND food_id = $1 AND normalized = $2`
+	default:
+		return product.ErrNotFound
+	}
+	var exists bool
+	if err := r.q.QueryRow(ctx, existsSQL, ref.ID).Scan(&exists); err != nil {
+		return fmt.Errorf("pgstore: 檢查品項存在: %w", err)
+	}
+	if !exists {
+		return product.ErrNotFound
+	}
+
+	var aliasID, source string
+	err := r.q.QueryRow(ctx, findAliasSQL, ref.ID, normalized).Scan(&aliasID, &source)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return product.ErrAliasNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("pgstore: 查詢別名: %w", err)
+	}
+	if source != "manual" {
+		return product.ErrAliasNotManual
+	}
+	if _, err := r.q.Exec(ctx, `DELETE FROM food_aliases WHERE id = $1`, aliasID); err != nil {
+		return fmt.Errorf("pgstore: 刪除別名: %w", err)
 	}
 	return nil
 }
