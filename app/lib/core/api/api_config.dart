@@ -1,0 +1,49 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+/// 預設連線位址：Android 模擬器透過 `10.0.2.2` 連到開發機 `localhost:8080`。
+/// 亦可用 `--dart-define=API_BASE_URL=http://localhost:8080` 覆蓋。
+const String defaultApiBaseUrl = String.fromEnvironment(
+  'API_BASE_URL',
+  defaultValue: 'http://10.0.2.2:8080',
+);
+
+/// 正規化 API 基底網址，去除前後空白與尾端斜線。
+String normalizeBaseUrl(String raw) {
+  var trimmed = raw.trim();
+  while (trimmed.endsWith('/')) {
+    trimmed = trimmed.substring(0, trimmed.length - 1);
+  }
+  return trimmed;
+}
+
+/// 驗證 API 基底網址是否為合法的 http/https URL。
+bool isValidApiBaseUrl(String raw) {
+  final uri = Uri.tryParse(normalizeBaseUrl(raw));
+  if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+    return false;
+  }
+  return uri.scheme == 'http' || uri.scheme == 'https';
+}
+
+class ApiBaseUrlNotifier extends Notifier<String> {
+  @override
+  String build() => normalizeBaseUrl(defaultApiBaseUrl);
+
+  /// 更新目前開發連線用的 Go API 基底網址。
+  bool update(String raw) {
+    if (!isValidApiBaseUrl(raw)) {
+      return false;
+    }
+    state = normalizeBaseUrl(raw);
+    return true;
+  }
+
+  /// 重設為預設值。
+  void reset() {
+    state = normalizeBaseUrl(defaultApiBaseUrl);
+  }
+}
+
+final apiBaseUrlProvider = NotifierProvider<ApiBaseUrlNotifier, String>(
+  ApiBaseUrlNotifier.new,
+);
