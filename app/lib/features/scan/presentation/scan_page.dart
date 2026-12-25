@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/api/api_config.dart';
 import '../domain/product.dart';
 import 'barcode_scanner_page.dart';
+import 'coldstart_page.dart';
 import 'scan_providers.dart';
 
 class ScanPage extends ConsumerStatefulWidget {
@@ -96,11 +97,15 @@ class _ScanPageState extends ConsumerState<ScanPage> {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 12),
-          const _UpcomingActionCard(
+          _UpcomingActionCard(
+            key: const Key('open_coldstart_card'),
             icon: Icons.document_scanner_outlined,
             title: '拍攝營養標示 · Nutrition Label',
-            subtitle: '拍照後由後端自動讀取候選數值，確認後建檔',
-            badge: '待串接 API',
+            subtitle: '拍照後預填候選數值，確認後送審建檔（UI 骨架）',
+            badge: '示範流程',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const ColdStartPage()),
+            ),
           ),
           const SizedBox(height: 10),
           const _UpcomingActionCard(
@@ -461,7 +466,16 @@ class _NotFoundCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
-            Text('後續將支援由此引導進入「拍攝營養標示」冷啟動建檔。', style: theme.textTheme.bodySmall),
+            FilledButton.tonalIcon(
+              key: const Key('not_found_add_product_button'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ColdStartPage(initialGtin: gtin),
+                ),
+              ),
+              icon: const Icon(Icons.add_a_photo_outlined),
+              label: const Text('新增此產品 · Add Product'),
+            ),
           ],
         ),
       ),
@@ -550,16 +564,19 @@ class _MetaChip extends StatelessWidget {
 
 class _UpcomingActionCard extends StatelessWidget {
   const _UpcomingActionCard({
+    super.key,
     required this.icon,
     required this.title,
     required this.subtitle,
     required this.badge,
+    this.onTap,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
   final String badge;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -571,6 +588,7 @@ class _UpcomingActionCard extends StatelessWidget {
         leading: Icon(icon, color: colors.primary),
         title: Text(title),
         subtitle: Text(subtitle),
+        onTap: onTap,
         trailing: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
