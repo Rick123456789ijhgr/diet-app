@@ -2,7 +2,7 @@ import 'package:diet_app/app.dart';
 import 'package:diet_app/core/api/api_config.dart';
 import 'package:diet_app/features/scan/data/http_product_repository.dart';
 import 'package:diet_app/features/scan/domain/product.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 

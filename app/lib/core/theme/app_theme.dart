@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 清爽綠色系 Material 3 主題，同時支援淺色與系統深色模式。
 class AppTheme {
