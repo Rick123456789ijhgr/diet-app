@@ -36,6 +36,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   flutter_riverpod: ^3.3.2
   http: ^1.7.0
+  mobile_scanner: ^7.5.1
 
   material_ui: any
 dev_dependencies:

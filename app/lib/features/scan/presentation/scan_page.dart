@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_config.dart';
 import '../domain/product.dart';
+import 'barcode_scanner_page.dart';
 import 'scan_providers.dart';
 
 class ScanPage extends ConsumerStatefulWidget {
@@ -31,6 +32,17 @@ class _ScanPageState extends ConsumerState<ScanPage> {
     ref.read(barcodeLookupProvider.notifier).clear();
   }
 
+  Future<void> _openScanner() async {
+    FocusScope.of(context).unfocus();
+    final launchScanner = ref.read(barcodeScannerLauncherProvider);
+    final scanned = await launchScanner(context);
+    if (!mounted || scanned == null || scanned.trim().isEmpty) {
+      return;
+    }
+    _barcodeController.text = scanned.trim();
+    await ref.read(barcodeLookupProvider.notifier).lookup(scanned);
+  }
+
   @override
   Widget build(BuildContext context) {
     final lookupState = ref.watch(barcodeLookupProvider);
@@ -53,6 +65,7 @@ class _ScanPageState extends ConsumerState<ScanPage> {
             controller: _barcodeController,
             isLoading: lookupState.isLoading,
             baseUrl: baseUrl,
+            onScan: _openScanner,
             onSubmit: _submit,
             onClear: _clear,
           ),
@@ -133,6 +146,7 @@ class _BarcodeLookupCard extends StatelessWidget {
     required this.controller,
     required this.isLoading,
     required this.baseUrl,
+    required this.onScan,
     required this.onSubmit,
     required this.onClear,
   });
@@ -140,6 +154,7 @@ class _BarcodeLookupCard extends StatelessWidget {
   final TextEditingController controller;
   final bool isLoading;
   final String baseUrl;
+  final VoidCallback onScan;
   final VoidCallback onSubmit;
   final VoidCallback onClear;
 
@@ -190,17 +205,18 @@ class _BarcodeLookupCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    key: const Key('barcode_submit_button'),
-                    onPressed: isLoading ? null : onSubmit,
-                    icon: const Icon(Icons.search),
-                    label: const Text('查詢 · Lookup'),
-                  ),
-                ),
-              ],
+            FilledButton.icon(
+              key: const Key('barcode_scan_button'),
+              onPressed: isLoading ? null : onScan,
+              icon: const Icon(Icons.camera_alt_outlined),
+              label: const Text('相機掃描 · Camera Scan'),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.tonalIcon(
+              key: const Key('barcode_submit_button'),
+              onPressed: isLoading ? null : onSubmit,
+              icon: const Icon(Icons.search),
+              label: const Text('查詢輸入條碼 · Lookup'),
             ),
             const SizedBox(height: 8),
             Text(
