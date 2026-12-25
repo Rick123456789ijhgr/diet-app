@@ -188,6 +188,12 @@ func (r itemRepo) Search(ctx context.Context, filter product.SearchFilter, norma
 		    OR COALESCE(i.category, '') ILIKE $2 ESCAPE '\'
 		    OR COALESCE(i.gtin, '') ILIKE $2 ESCAPE '\'
 		    OR COALESCE(p.barcode, '') ILIKE $2 ESCAPE '\'
+		    OR ($3 <> '' AND (
+		        regexp_replace(lower(normalize(i.name, NFKC)), '\s+', '', 'g') LIKE $3 ESCAPE '\'
+		        OR regexp_replace(lower(normalize(COALESCE(i.name_en, ''), NFKC)), '\s+', '', 'g') LIKE $3 ESCAPE '\'
+		        OR regexp_replace(lower(normalize(COALESCE(i.brand, ''), NFKC)), '\s+', '', 'g') LIKE $3 ESCAPE '\'
+		        OR regexp_replace(lower(normalize(COALESCE(i.category, ''), NFKC)), '\s+', '', 'g') LIKE $3 ESCAPE '\'
+		    ))
 		    OR EXISTS (
 		        SELECT 1 FROM food_aliases a
 		        WHERE COALESCE(a.product_id, a.food_id) = i.item_id
@@ -263,10 +269,12 @@ func (r itemRepo) AddAlias(ctx context.Context, ref product.ItemRef, alias, norm
 		       FROM products p
 		       WHERE p.id = $1`
 	case product.KindFood:
+		// 以 FOR SHARE 鎖定有效食物列，避免與 ImportFDAFoods 取代舊列（FOR UPDATE）同時執行時漏複製手動別名。
 		sql = `INSERT INTO food_aliases (food_id, alias, normalized, source, created_by)
 		       SELECT f.id, $2, $3, 'manual', $4::uuid
-		       FROM foods f
-		       WHERE f.id = $1 AND f.superseded_at IS NULL`
+		       FROM (
+		           SELECT id FROM foods WHERE id = $1 AND superseded_at IS NULL FOR SHARE
+		       ) f`
 	default:
 		return product.ErrNotFound
 	}

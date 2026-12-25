@@ -89,12 +89,13 @@ func (db *DB) ImportFDAFoods(ctx context.Context, version string, foods []fda.Fo
 			return fda.ImportReport{}, fmt.Errorf("pgstore: 查詢既有版本 %s: %w", f.SourceCode, err)
 		}
 
-		// 2. 檢查是否有舊版有效列；若有則先確認版本較新再標記 superseded_at（遵守 foods_current_idx 唯一限制）
+		// 2. 檢查是否有舊版有效列並以 FOR UPDATE 鎖定，避免匯入瞬間與 AddAlias（FOR SHARE）競態漏複製別名
 		var oldID, oldVersion string
 		err = tx.QueryRow(ctx, `
 			SELECT id::text, source_version
 			FROM foods
-			WHERE source = $1 AND source_code = $2 AND superseded_at IS NULL`,
+			WHERE source = $1 AND source_code = $2 AND superseded_at IS NULL
+			FOR UPDATE`,
 			fda.SourceFDATW, f.SourceCode,
 		).Scan(&oldID, &oldVersion)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {

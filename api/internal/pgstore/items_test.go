@@ -339,8 +339,8 @@ func TestItemRepositorySearch(t *testing.T) {
 		VALUES ('00036000291452', '036000291452', '100% 柳橙汁', '鮮果牌', 'ml', 'coldstart', $1)`, user)
 	milk := insertID(`INSERT INTO products (gtin, barcode, name, brand, content_unit, source, created_by)
 		VALUES ('00000000000024', '00000000000024', '原味優酪乳', '示範牌', 'ml', 'coldstart', $1)`, user)
-	rice := insertID(`INSERT INTO foods (source, source_code, source_version, name, category, energy_kcal)
-		VALUES ('fda_tw', 'A0100101', '2026-10-05', '白飯', '穀物類', 183)`)
+	rice := insertID(`INSERT INTO foods (source, source_code, source_version, name, name_en, category, energy_kcal)
+		VALUES ('fda_tw', 'A0100101', '2026-10-05', '白飯', 'White rice', '穀物類', 183)`)
 	_ = insertID(`INSERT INTO foods (source, source_code, source_version, name, energy_kcal, superseded_at)
 		VALUES ('fda_tw', 'A0100101', '2026-07-01', '舊版白飯', 180, now())`)
 
@@ -367,11 +367,17 @@ func TestItemRepositorySearch(t *testing.T) {
 	if err != nil || byAlias.Total != 1 || byAlias.Items[0].Ref.ID != milk {
 		t.Errorf("Search 別名：%+v err=%v", byAlias, err)
 	}
-	// 原樣條碼（12 碼）與字面上的 %
-	for _, q := range []string{"036000291452", "100%", "鮮果牌"} {
+	// 原樣條碼（12 碼）、字面上的 %，以及含空白與全形的品名／英文名／品牌比對
+	for _, q := range []string{"036000291452", "100%", "鮮果牌", "鮮　果 牌"} {
 		res, err := svc.Search(ctx, product.SearchFilter{Query: q})
 		if err != nil || res.Total != 1 || res.Items[0].Ref.ID != juice {
 			t.Errorf("Search %q：%+v err=%v", q, res, err)
+		}
+	}
+	for _, q := range []string{"白 飯", "白　飯", "ｗｈｉｔｅ　ｒｉｃｅ"} {
+		res, err := svc.Search(ctx, product.SearchFilter{Query: q})
+		if err != nil || res.Total != 1 || res.Items[0].Ref.ID != rice {
+			t.Errorf("Search 正規化品名／英文名 %q：%+v err=%v", q, res, err)
 		}
 	}
 }

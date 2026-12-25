@@ -2,8 +2,11 @@ package pgstore_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -188,5 +191,88 @@ func TestImportFDAFoods(t *testing.T) {
 	}
 	if mangoAliases != 0 {
 		t.Errorf("下架的芒果別名不應再出現於 ai_food_aliases_v1，得到 %d", mangoAliases)
+	}
+}
+
+// TestImportFDAFoodsConcurrentAddAlias 驗證新版匯入（FOR UPDATE）與同時在舊食物上新增手動別名（FOR SHARE）
+// 不會發生漏複製：每次成功的 AddAlias 都必須出現在新版食物上，否則必須明確回傳 ErrNotFound。
+func TestImportFDAFoodsConcurrentAddAlias(t *testing.T) {
+	ctx := context.Background()
+	dsn := createTestDatabase(t)
+	db, err := pgstore.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+
+	v1, _, err := fda.Parse(strings.NewReader(
+		fdaTestHeader + "穀物類,樣品基本資料,A0100101,白飯,白米飯,White rice,,0,一般成分,修正熱量,kcal,183,,,,,\n",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, _, err := fda.Parse(strings.NewReader(
+		fdaTestHeader + "穀物類,樣品基本資料,A0100101,白飯,白米飯,White rice,,0,一般成分,修正熱量,kcal,180,,,,,\n",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ImportFDAFoods(ctx, "2026-07-01", v1, fda.ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := product.NewItemService(db.Items())
+	res, err := svc.Search(ctx, product.SearchFilter{Kind: product.KindFood, Query: "白飯"})
+	if err != nil || len(res.Items) != 1 {
+		t.Fatalf("查 v1 白飯：%v %+v", err, res)
+	}
+	oldRef := res.Items[0].Ref
+
+	const writers = 6
+	start := make(chan struct{})
+	var (
+		wg        sync.WaitGroup
+		mu        sync.Mutex
+		succeeded []string
+		importErr error
+	)
+	wg.Add(writers + 1)
+	go func() {
+		defer wg.Done()
+		<-start
+		_, importErr = db.ImportFDAFoods(ctx, "2026-10-05", v2, fda.ImportOptions{})
+	}()
+	for i := range writers {
+		alias := fmt.Sprintf("併發別名%d", i)
+		go func() {
+			defer wg.Done()
+			<-start
+			err := svc.AddAlias(ctx, oldRef, alias, "")
+			if err == nil {
+				mu.Lock()
+				succeeded = append(succeeded, alias)
+				mu.Unlock()
+				return
+			}
+			if !errors.Is(err, product.ErrNotFound) {
+				t.Errorf("AddAlias(%s) 回傳非預期錯誤：%v", alias, err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if importErr != nil {
+		t.Fatalf("匯入 v2 失敗：%v", importErr)
+	}
+	after, err := svc.Search(ctx, product.SearchFilter{Kind: product.KindFood, Query: "白飯"})
+	if err != nil || len(after.Items) != 1 {
+		t.Fatalf("查 v2 白飯：%v %+v", err, after)
+	}
+	v2Item := after.Items[0]
+	for _, a := range succeeded {
+		if !slices.Contains(v2Item.Aliases, a) {
+			t.Errorf("AddAlias(%q) 回傳成功卻未出現在新版白飯別名中：%v", a, v2Item.Aliases)
+		}
 	}
 }

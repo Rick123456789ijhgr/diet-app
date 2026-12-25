@@ -65,13 +65,18 @@ func run(args []string, getenv func(string) string, openStore storeOpener, stdou
 		return err
 	}
 
+	stats := fda.Summarize(parsed.Foods)
 	fmt.Fprintf(stdout, "檔案：%s\n", *filePath)
 	if parsed.Entry != "" {
 		fmt.Fprintf(stdout, "ZIP 內檔：%s\n", parsed.Entry)
 	}
 	fmt.Fprintf(stdout, "SHA-256：%s\n", parsed.SHA256)
 	fmt.Fprintf(stdout, "版本：%s\n", validVersion)
-	fmt.Fprintf(stdout, "解析食物筆數：%d（警告：%d）\n", len(parsed.Foods), len(parsed.Warnings))
+	fmt.Fprintf(stdout, "解析食物筆數：%d（樣品基本資料 %d、樣品平均值 %d；警告：%d）\n",
+		stats.Total, stats.SampleBasic, stats.SampleAverage, len(parsed.Warnings))
+	fmt.Fprintf(stdout, "缺值統計：修正熱量 %d、蛋白質 %d、脂肪 %d、飽和脂肪 %d、反式脂肪 %d、碳水化合物 %d、糖 %d、鈉 %d\n",
+		stats.MissingEnergy, stats.MissingProtein, stats.MissingFat, stats.MissingSaturatedFat,
+		stats.MissingTransFat, stats.MissingCarbohydrate, stats.MissingSugar, stats.MissingSodium)
 
 	for i, w := range parsed.Warnings {
 		if i >= maxPrintedWarnings {
