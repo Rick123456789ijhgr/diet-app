@@ -80,6 +80,13 @@ func TestParseBasicAndUnits(t *testing.T) {
 	if !slices.Equal(mango.CommonNames, []string{"芒果", "愛文"}) {
 		t.Errorf("芒果俗名 = %v, want [芒果 愛文]", mango.CommonNames)
 	}
+
+	stats := Summarize(foods)
+	if stats.Total != 2 || stats.SampleBasic != 1 || stats.SampleAverage != 1 ||
+		stats.MissingEnergy != 0 || stats.MissingSugar != 1 || stats.MissingTransFat != 1 ||
+		stats.MissingProtein != 1 || stats.MissingSodium != 1 {
+		t.Errorf("Summarize = %+v", stats)
+	}
 }
 
 func TestParseNumericAndDivideBy1000(t *testing.T) {

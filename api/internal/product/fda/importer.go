@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/your-org/diet-app/api/internal/product"
 )
 
 // ValidateVersion 驗證食藥署資料版本是否為嚴格的 YYYY-MM-DD 合法日期（例如 2026-10-05）。
@@ -61,6 +63,59 @@ type FileResult struct {
 	Entry    string // 若輸入是 .zip，記錄內部讀取的 CSV 檔名；直接讀 .csv 時為空
 	Foods    []Food
 	Warnings []Warning
+}
+
+// ParseStats 彙整解析後的食物資料類別分布與八大營養素缺值筆數，供 --dry-run 與匯入摘要驗證檔案品質。
+type ParseStats struct {
+	Total               int
+	SampleBasic         int
+	SampleAverage       int
+	MissingEnergy       int
+	MissingProtein      int
+	MissingFat          int
+	MissingSaturatedFat int
+	MissingTransFat     int
+	MissingCarbohydrate int
+	MissingSugar        int
+	MissingSodium       int
+}
+
+// Summarize 統計解析出的食物筆數、資料類別分布與各項營養素的缺值筆數。
+func Summarize(foods []Food) ParseStats {
+	s := ParseStats{Total: len(foods)}
+	for _, f := range foods {
+		switch f.DataCategory {
+		case product.DataCategorySampleBasic:
+			s.SampleBasic++
+		case product.DataCategorySampleAverage:
+			s.SampleAverage++
+		}
+		if f.Per100.EnergyKcal == "" {
+			s.MissingEnergy++
+		}
+		if f.Per100.ProteinG == "" {
+			s.MissingProtein++
+		}
+		if f.Per100.FatG == "" {
+			s.MissingFat++
+		}
+		if f.Per100.SaturatedFatG == "" {
+			s.MissingSaturatedFat++
+		}
+		if f.Per100.TransFatG == "" {
+			s.MissingTransFat++
+		}
+		if f.Per100.CarbohydrateG == "" {
+			s.MissingCarbohydrate++
+		}
+		if f.Per100.SugarG == "" {
+			s.MissingSugar++
+		}
+		if f.Per100.SodiumMg == "" {
+			s.MissingSodium++
+		}
+	}
+	return s
 }
 
 // ParseFile 計算本機檔案的 SHA-256 並以 Parse 解析內容；支援直接傳入 .csv 或食藥署下載的 .zip。

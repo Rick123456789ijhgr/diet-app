@@ -247,7 +247,7 @@ go run ./cmd/fdaimport --file <下載的檔案> --version <資料版本>
 - **Open Food Facts（暫不使用，2026-12-24 決議）**：若未來啟用，需要 `products.source` 新增來源與 migration；數值只當候選，不寫入 `nutrition_facts`（模組二任務書 9.1 節）。
 - **向量檢索**：`000001` 已啟用 `vector`。第一版的品項數量可在記憶體中以文字比對；比對效果不夠時再開 migration 加向量欄位（向量由 Python 以現成模型計算、經 gRPC 回傳，由 Go 寫入；規則 2、5）。
 - **使用者修正回流成別名**：APP 上線、`diary` 完成後，使用者把 LLM 的辨識結果改成某個品項時，是否自動加入別名（需要審核機制）。
-- **營養計算的數值型別**：`internal/nutrition` 目前用 `float64`，`product` 用十進位字串；兩者的轉換點與捨入規則由模組五決定。
+- **營養計算的數值型別與「修正熱量」提醒**：`internal/nutrition` 目前用 `float64`，`product` 用十進位字串；兩者的轉換點與捨入規則由模組五決定。此外，食藥署食物的 `energy_kcal` 採用 **「修正熱量」**（已扣除膳食纖維並以較低係數計算），高纖食物的熱量會略低於傳統 `蛋白質×4＋脂肪×9＋碳水×4` 公式；模組五計算熱量時應直接採用資料庫的 `energy_kcal`，不要以 4/9/4 反推覆蓋或將差距視為錯誤。
 
 ---
 
@@ -272,7 +272,7 @@ go run ./cmd/fdaimport --file <下載的檔案> --version <資料版本>
 不必等模組三：
 
 - **模組四**：VLM 的結構化輸出（Pydantic 模型、提示、快取鍵）、`adapters/llm`、自我一致性。候選檢索與數值替換在 Phase 1 合併後即可用 `InMemoryCatalog` 開發。
-- **模組五**：BMR、TDEE、DRIs 的計算與需求比對（Go `profile`、Python `analytics`）、缺口偵測與建議規則；營養計算可先用 `InMemoryCatalog` 或 Go 的假 `Repository`。
+- **模組五**：BMR、TDEE、DRIs 的計算與需求比對（Go `profile`、Python `analytics`）、缺口偵測與建議規則；營養計算可先用 `InMemoryCatalog` 或 Go 的假 `Repository`（注意食藥署食物的 `energy_kcal` 採「修正熱量」，高纖食物會略低於 4/9/4 推算值，屬正常現象）。
 - **兩者都需要**：各自的資料表（飲食紀錄、個人資料）要另寫任務書與 migration，指到品項的方式照第 2.2 節。
 
 ---
@@ -382,6 +382,7 @@ migration 須由人主導（`db/CLAUDE.md`）：由 Hsu0930 指示 AI 起草 `00
 - **資料類別與開放欄位（第 3、6 點）**：新增 migration `000004_food_catalog_fields`，為 `foods` 新增 `data_category`（`sample_basic`／`sample_average`），並以 `CREATE OR REPLACE VIEW` 在 `ai_food_items_v1` 尾端開放 `name_en`、`refuse_rate`、`data_category`；Go `product.Item`、Python `FoodItem`／`PostgresCatalog`、gRPC `CatalogItem` 與工作台頁面同步支援並核對一致性。
 - **新版下架未出現食物（第 4 點）**：`fda.ImportOptions.RetireMissing` 與 `cmd/fdaimport --retire-missing` 可將未出現在完整新版檔案中的較舊有效食物標記 `superseded_at`（空清單拒絕啟用）。
 - **手動別名刪除（第 5 點）**：`openapi/workbench.yaml` 新增 `DELETE /workbench/v1/catalog/items/{kind}/{item_id}/aliases?alias=...` 並在 `CatalogItem` 提供 `manual_aliases`；僅允許刪除 `source = 'manual'` 的手動別名，食藥署匯入俗名回 `409 ALIAS_NOT_MANUAL`，工作台僅於手動別名顯示刪除按鈕。
+- **後續小補強（2026-12-25）**：`fdaimport` 摘要補印資料類別分布與八大營養素缺值筆數（供 `--dry-run` 驗證真實 66 MB 檔案與修正熱量缺值）；`pgstore` 搜尋品名／英文名／品牌／分類補上 NFKC 去空白小寫比對；`ImportFDAFoods`（`FOR UPDATE`）與 `AddAlias`（`FOR SHARE`）補上資料列鎖定防止併發漏複製；第 9、11 節補記「修正熱量與 4/9/4 差距」提醒給模組五。
 
 ---
 

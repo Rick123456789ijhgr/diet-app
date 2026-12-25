@@ -50,7 +50,9 @@ func TestRunCLI(t *testing.T) {
 	if err := run([]string{"--file", csvPath, "--version", "2026-10-05", "--dry-run"}, func(string) string { return "" }, nil, &out, &errBuf); err != nil {
 		t.Fatalf("dry-run 失敗：%v", err)
 	}
-	if !strings.Contains(out.String(), "SHA-256：") || !strings.Contains(out.String(), "解析食物筆數：1（警告：1）") {
+	if !strings.Contains(out.String(), "SHA-256：") ||
+		!strings.Contains(out.String(), "解析食物筆數：1（樣品基本資料 1、樣品平均值 0；警告：1）") ||
+		!strings.Contains(out.String(), "缺值統計：修正熱量 0、蛋白質 1、") {
 		t.Errorf("dry-run 輸出不符：%s", out.String())
 	}
 	if !strings.Contains(errBuf.String(), "未知記法") {
