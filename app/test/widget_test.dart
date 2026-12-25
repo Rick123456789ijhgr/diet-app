@@ -2,9 +2,10 @@ import 'package:diet_app/app.dart';
 import 'package:diet_app/core/api/api_config.dart';
 import 'package:diet_app/features/scan/data/http_product_repository.dart';
 import 'package:diet_app/features/scan/domain/product.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:diet_app/features/scan/presentation/barcode_scanner_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 class _FakeProductRepository implements ProductRepository {
   _FakeProductRepository({required this.health, required this.responses});
@@ -59,9 +60,16 @@ void main() {
     ],
   );
 
-  Widget buildApp({required ProductRepository repo}) {
+  Widget buildApp({
+    required ProductRepository repo,
+    BarcodeScannerLauncher? scannerLauncher,
+  }) {
     return ProviderScope(
-      overrides: [productRepositoryProvider.overrideWithValue(repo)],
+      overrides: [
+        productRepositoryProvider.overrideWithValue(repo),
+        if (scannerLauncher != null)
+          barcodeScannerLauncherProvider.overrideWithValue(scannerLauncher),
+      ],
       child: const DietApp(),
     );
   }
@@ -117,10 +125,19 @@ void main() {
     expect(find.text('測試豆漿'), findsOneWidget);
     expect(find.text('74.0 kcal'), findsOneWidget);
 
-    await tester.tap(find.text('每 100 毫升 · Per 100 ml'));
+    final per100Tab = find.text('每 100 毫升 · Per 100 ml');
+    await tester.ensureVisible(per100Tab);
+    await tester.pumpAndSettle();
+    await tester.tap(per100Tab);
     await tester.pumpAndSettle();
     expect(find.text('37.0 kcal'), findsOneWidget);
 
+    await tester.dragUntilVisible(
+      find.byKey(const Key('barcode_input')),
+      find.byType(ListView),
+      const Offset(0, 200),
+    );
+    await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const Key('barcode_input')),
       '4710000000000',
@@ -170,5 +187,35 @@ void main() {
       tester.element(find.byType(DietApp)),
     );
     expect(container.read(apiBaseUrlProvider), 'http://localhost:8080');
+  });
+
+  testWidgets('camera scan populates barcode and triggers lookup', (
+    tester,
+  ) async {
+    final repo = _FakeProductRepository(
+      health: true,
+      responses: {'4710088431234': BarcodeFound(sampleProduct)},
+    );
+
+    String? nextResult = '4710088431234';
+    await tester.pumpWidget(
+      buildApp(repo: repo, scannerLauncher: (_) async => nextResult),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('barcode_scan_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('product_result_card')), findsOneWidget);
+    expect(find.text('測試豆漿'), findsOneWidget);
+
+    // 取消掃描時不覆蓋原本輸入框文字。
+    nextResult = null;
+    await tester.tap(find.byKey(const Key('barcode_scan_button')));
+    await tester.pumpAndSettle();
+    final input = tester.widget<TextField>(
+      find.byKey(const Key('barcode_input')),
+    );
+    expect(input.controller?.text, '4710088431234');
   });
 }
