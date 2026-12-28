@@ -56,35 +56,44 @@ def main(argv: list[str] | None = None) -> int:
     try:
         methods = load_label_methods(args.configs, only)
         manifest = read_manifest(args.manifest, include_test=args.include_test)
-        cache = FileCache(args.cache)
-        # 簡稱即命令列上的描述；完整名稱（版本、語言包雜湊）寫進 run.json
-        engines = {s: CachedOcr(make_engine(s, args.tessdata), cache) for s in specs}
-    except (OSError, ValueError, RuntimeError) as e:  # 含找不到 tesseract 程式
+    except (OSError, ValueError, RuntimeError) as e:
         p.error(str(e))
     if manifest.excluded_test:
         print(f"測試集已鎖定：排除 {manifest.excluded_test} 張（正式實驗請加 --include-test）")
     if not manifest.items:
         p.error("manifest 沒有可執行的影像")
-    out = new_run_dir(args.out, args.label)
-    print(f"{len(manifest.items)} 張影像 × {len(methods)} 個方法 × {len(engines)} 個引擎 → {out}")
 
-    def progress(done: int, total: int) -> None:
-        """每 20 次與最後一次印出進度。"""
-        if done % 20 == 0 or done == total:
-            print(f"  {done}/{total}", flush=True)
-
+    cache = FileCache(args.cache)
+    engines: dict[str, CachedOcr] = {}
     try:
-        summary = run_label_ocr(
-            manifest,
-            engines,
-            out,
-            methods=methods,
-            include_test=args.include_test,
-            progress=progress,
-            label=args.label,
+        try:
+            # 簡稱即命令列上的描述；完整名稱（版本、語言包雜湊）寫進 run.json
+            for s in specs:
+                engines[s] = CachedOcr(make_engine(s, args.tessdata), cache)
+        except (OSError, ValueError, RuntimeError) as e:  # 含找不到 tesseract 程式
+            p.error(str(e))
+        out = new_run_dir(args.out, args.label)
+        print(
+            f"{len(manifest.items)} 張影像 × {len(methods)} 個方法 × {len(engines)} 個引擎 → {out}"
         )
-    except (OSError, ValueError) as e:
-        p.error(str(e))
+
+        def progress(done: int, total: int) -> None:
+            """每 20 次與最後一次印出進度。"""
+            if done % 20 == 0 or done == total:
+                print(f"  {done}/{total}", flush=True)
+
+        try:
+            summary = run_label_ocr(
+                manifest,
+                engines,
+                out,
+                methods=methods,
+                include_test=args.include_test,
+                progress=progress,
+                label=args.label,
+            )
+        except (OSError, ValueError) as e:
+            p.error(str(e))
     finally:
         for eng in engines.values():  # PaddleOCR 的子行程
             close = getattr(eng.engine, "close", None)
