@@ -20,13 +20,15 @@
 from __future__ import annotations
 
 import csv
+import os
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from dietai.evaluation.barcode import Outcome, _gtin13, split_values
+from dietai.evaluation.barcode import Outcome, _gtin13, judge_texts, split_values
 from dietai.preprocess.barcode import ean13_checksum_ok
 
 TRUTH_FILE = "truth.csv"
@@ -140,14 +142,10 @@ def resolve_truths(
 
 
 def _judge(texts: Sequence[str], truth: str) -> Outcome:
-    """單一方法的判定（同 ``methods.judge_attempt``，由已解出的文字判定）。"""
+    """單一方法的判定（負樣本依有無結果；正樣本委派 ``barcode.judge_texts`` 含多條碼歧義）。"""
     if not truth:
         return Outcome.FALSE_POSITIVE if texts else Outcome.TRUE_NEGATIVE
-    if not texts:
-        return Outcome.MISSED
-    if any(_gtin13(t) == _gtin13(truth) for t in texts):
-        return Outcome.CORRECT
-    return Outcome.MISREAD
+    return judge_texts(texts, truth)
 
 
 def apply_truth(
@@ -184,15 +182,19 @@ def read_truth(run_dir: str | Path) -> dict[str, tuple[str, TruthSource]]:
 
 
 def write_truth(run_dir: str | Path, truths: Mapping[str, tuple[str, TruthSource]]) -> Path:
-    """寫出 ``truth.csv``（先寫暫存檔再取代，中途失敗不會留下寫到一半的檔案）。"""
+    """寫出 ``truth.csv``（以獨立暫存檔原子取代，併發寫入不互撞，中途失敗不留殘檔）。"""
     path = Path(run_dir) / TRUTH_FILE
-    tmp = path.with_suffix(".csv.tmp")
-    with tmp.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(TRUTH_COLUMNS)
-        for image_id, (truth, source) in truths.items():
-            writer.writerow([image_id, truth, source.value])
-    tmp.replace(path)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".truth-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(TRUTH_COLUMNS)
+            for image_id, (truth, source) in truths.items():
+                writer.writerow([image_id, truth, source.value])
+        os.replace(tmp_name, path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
     return path
 
 

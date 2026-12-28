@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing
 from datetime import datetime
@@ -423,6 +424,9 @@ def ladder_export(order: Sequence[str]) -> dict[str, Any]:
     return {"class": "LadderConfig", "values": values, "exact": expanded == list(order)}
 
 
+_TRUTH_LOCK = threading.Lock()
+
+
 def set_truth(
     run_dir: str,
     updates: Mapping[str, str | None],
@@ -435,21 +439,24 @@ def set_truth(
     或 ``None``（取消人工確認，改回自動推定）。未知的 ID 或號碼不合法時丟 ``SceneError``。
     """
     folder = resolve_run(run_dir)
-    marker = json.loads((folder / MARKER).read_text(encoding="utf-8"))
-    _, rows = read_methods(folder / METHODS)
-    guesses = infer_truth(rows, min_methods=int(marker.get("min_methods", DEFAULT_MIN_METHODS)))
-    known = {g.id for g in guesses}
-    # 只保留人工確認的部分；自動推定由 resolve_truths 重新補上
-    confirmed = {k: v for k, v in read_truth(folder).items() if v[1] is TruthSource.MANUAL}
-    for image_id, value in updates.items():
-        if image_id not in known:
-            raise SceneError(f"沒有這張圖片：{image_id}", "truths")
-        if value is None:
-            confirmed.pop(image_id, None)
-            continue
-        code = normalize_truth(value)
-        if code and not valid_code(code):
-            raise SceneError(f"{image_id} 的條碼不合法（檢查碼錯誤或位數不對）：{value}", "truths")
-        confirmed[image_id] = (code, TruthSource.MANUAL)
-    write_truth(folder, resolve_truths(guesses, confirmed))
+    with _TRUTH_LOCK:
+        marker = json.loads((folder / MARKER).read_text(encoding="utf-8"))
+        _, rows = read_methods(folder / METHODS)
+        guesses = infer_truth(rows, min_methods=int(marker.get("min_methods", DEFAULT_MIN_METHODS)))
+        known = {g.id for g in guesses}
+        # 只保留人工確認的部分；自動推定由 resolve_truths 重新補上
+        confirmed = {k: v for k, v in read_truth(folder).items() if v[1] is TruthSource.MANUAL}
+        for image_id, value in updates.items():
+            if image_id not in known:
+                raise SceneError(f"沒有這張圖片：{image_id}", "truths")
+            if value is None:
+                confirmed.pop(image_id, None)
+                continue
+            code = normalize_truth(value)
+            if code and not valid_code(code):
+                raise SceneError(
+                    f"{image_id} 的條碼不合法（檢查碼錯誤或位數不對）：{value}", "truths"
+                )
+            confirmed[image_id] = (code, TruthSource.MANUAL)
+        write_truth(folder, resolve_truths(guesses, confirmed))
     return run_json(str(folder), criteria, thumb)

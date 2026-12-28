@@ -167,13 +167,13 @@ def plan(
         if code_from_name(src.name) == truth:
             out.append(Rename(item.id, truth, source, src, src, "same"))
             continue
-        used = taken.setdefault(src.parent, {p.name for p in src.parent.iterdir()})
+        used = taken.setdefault(src.parent, {p.name.lower() for p in src.parent.iterdir()})
         want = _target_name(src.name, truth)
         name, i = want, 1
-        while name in used:
+        while name.lower() in used:
             i += 1
             name = _with_suffix(want, i)
-        used.add(name)
+        used.add(name.lower())
         out.append(Rename(item.id, truth, source, src, src.parent / name, "rename"))
     return out
 

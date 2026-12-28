@@ -158,7 +158,8 @@ def apply(folder: str | Path, planned: Sequence[Planned]) -> int:
 
 def undo(folder: str | Path) -> tuple[int, list[str]]:
     """依資料夾的 ``_rename_log.csv`` 由後往前還原全部紀錄。"""
-    return undo_renames(_folder(folder) / LOG_FILE)
+    base = _folder(folder)
+    return undo_renames(base / LOG_FILE, allowed_root=base)
 
 
 # ── 工作台（server 經 gRPC 呼叫；結構由這裡定義） ──────────────────────

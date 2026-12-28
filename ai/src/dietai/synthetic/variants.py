@@ -235,6 +235,8 @@ def _source_folders(sources: Manifest) -> dict[str, Path]:
     folders: dict[str, Path] = {}
     owner: dict[Path, str] = {}
     for item in sources.items:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", item.split):
+            raise ValueError(f"split 只能含英數字、_ 或 -，收到 {item.split!r}")
         folder = Path("splits") / item.split / _folder_name(item.id)
         # 防呆：資料夾必須落在 splits/<split>/ 之下（測試集鎖定依路徑判斷）
         if folder.parent != Path("splits") / item.split or folder.is_absolute() or folder.drive:

@@ -637,15 +637,21 @@ class LadderConfig:
             value = getattr(self, name)
             if value < 3 or value % 2 == 0:
                 raise ValueError(f"{name} 必須為 ≥ 3 的奇數，收到 {value}")
-        # 上限同表單：中值濾波的視窗過大會極慢
+        # 上限同表單：過大的視窗或留白會極慢甚至耗盡記憶體
+        if self.binarize_block_size > 255:
+            raise ValueError(f"binarize_block_size 不得超過 255，收到 {self.binarize_block_size}")
         if self.denoise_ksize > 15:
             raise ValueError(f"denoise_ksize 不得超過 15，收到 {self.denoise_ksize}")
         if self.sharpen_sigma <= 0 or self.sharpen_amount < 0:
             raise ValueError("須滿足 sharpen_sigma > 0、sharpen_amount ≥ 0")
-        if self.clahe_clip <= 0 or self.clahe_tile < 1:
-            raise ValueError("須滿足 clahe_clip > 0、clahe_tile ≥ 1")
-        if self.locate_pad < 1 or self.locate_max_width < 0 or self.locate_gap < 0:
-            raise ValueError("須滿足 locate_pad ≥ 1、locate_max_width ≥ 0、locate_gap ≥ 0")
+        if self.clahe_clip <= 0 or not 1 <= self.clahe_tile <= 32:
+            raise ValueError("須滿足 clahe_clip > 0、1 ≤ clahe_tile ≤ 32")
+        if not 1 <= self.locate_pad <= 3.0:
+            raise ValueError(f"locate_pad 必須介於 1 與 3，收到 {self.locate_pad}")
+        if self.locate_max_width < 0 or self.locate_gap < 0:
+            raise ValueError("須滿足 locate_max_width ≥ 0、locate_gap ≥ 0")
+        if self.locate_gap > 200:
+            raise ValueError(f"locate_gap 不得超過 200，收到 {self.locate_gap}")
         if self.locate_max_width > 4000:
             raise ValueError(f"locate_max_width 不得超過 4000，收到 {self.locate_max_width}")
         if self.deskew_min_deg < 0:
@@ -1387,10 +1393,13 @@ class FoodConfig:
     def __post_init__(self) -> None:
         """檢查數值範圍與欄位之間的大小關係；不合法時丟 ``ValueError``。"""
         check_finite(self)
-        # 下限與工作台表單一致（param 的 min）：過小的偵測尺寸與 VLM 邊長沒有意義
+        # 上下限與工作台表單一致（param 的 min／max）：避免過小無意義或過大耗盡記憶體
         for name, low in (("detect_short_side", 128), ("max_dishes", 1), ("vlm_max_side", 64)):
             if getattr(self, name) < low:
                 raise ValueError(f"{name} 至少為 {low}，收到 {getattr(self, name)}")
+        for name, high in (("detect_short_side", 2160), ("vlm_max_side", 4096)):
+            if getattr(self, name) > high:
+                raise ValueError(f"{name} 不得超過 {high}，收到 {getattr(self, name)}")
         # 邊寬須小於一半，否則上下（左右）兩條邊框會重疊、蓋滿整張影像
         if not 0 < self.bg_border_ratio < 0.5:
             raise ValueError("bg_border_ratio 必須介於 0 與 0.5（不含）")
