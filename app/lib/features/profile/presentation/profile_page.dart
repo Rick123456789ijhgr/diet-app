@@ -1,5 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/api/api_config.dart';
 import '../../scan/presentation/scan_providers.dart';
@@ -129,56 +130,58 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               ),
             ),
           ),
-          const SizedBox(height: 16),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '開發連線設定 · API Endpoint',
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Android 模擬器預設為 http://10.0.2.2:8080；'
-                    '使用 adb reverse 時可改為 http://localhost:8080。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
+          if (kDebugMode) ...[
+            const SizedBox(height: 16),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '開發連線設定 · API Endpoint',
+                      style: theme.textTheme.titleMedium,
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    key: const Key('api_base_url_input'),
-                    controller: _urlController,
-                    keyboardType: TextInputType.url,
-                    decoration: InputDecoration(
-                      labelText: 'Go API 基底網址 · Base URL',
-                      errorText: _urlError,
+                    const SizedBox(height: 6),
+                    Text(
+                      'Android 模擬器預設為 http://10.0.2.2:8080；'
+                      '使用 adb reverse 時可改為 http://localhost:8080。',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton(
-                          key: const Key('api_base_url_save'),
-                          onPressed: _saveBaseUrl,
-                          child: const Text('套用 · Apply'),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const Key('api_base_url_input'),
+                      controller: _urlController,
+                      keyboardType: TextInputType.url,
+                      decoration: InputDecoration(
+                        labelText: 'Go API 基底網址 · Base URL',
+                        errorText: _urlError,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton(
+                            key: const Key('api_base_url_save'),
+                            onPressed: _saveBaseUrl,
+                            child: const Text('套用 · Apply'),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        onPressed: _resetBaseUrl,
-                        child: const Text('重設 · Reset'),
-                      ),
-                    ],
-                  ),
-                ],
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          onPressed: _resetBaseUrl,
+                          child: const Text('重設 · Reset'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );

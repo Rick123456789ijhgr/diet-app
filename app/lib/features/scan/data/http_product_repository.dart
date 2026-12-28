@@ -84,6 +84,11 @@ Product parseProductJson(Map<String, dynamic> json) {
       })
       .toList(growable: false);
 
+  final contentUnit = _requireString(json, 'content_unit');
+  if (contentUnit != 'g' && contentUnit != 'ml') {
+    throw FormatException('未知的容量單位：$contentUnit');
+  }
+
   return Product(
     id: _requireString(json, 'id'),
     gtin: _requireString(json, 'gtin'),
@@ -91,7 +96,7 @@ Product parseProductJson(Map<String, dynamic> json) {
     name: _requireString(json, 'name'),
     brand: _optionalString(json, 'brand'),
     netContent: _optionalString(json, 'net_content'),
-    contentUnit: _requireString(json, 'content_unit'),
+    contentUnit: contentUnit,
     servingSize: _optionalString(json, 'serving_size'),
     servingsPerPackage: _optionalString(json, 'servings_per_package'),
     nutrition: nutrition,
@@ -100,10 +105,10 @@ Product parseProductJson(Map<String, dynamic> json) {
 
 String _requireString(Map<String, dynamic> json, String key) {
   final value = json[key];
-  if (value is String) {
+  if (value is String && value.isNotEmpty) {
     return value;
   }
-  throw FormatException('欄位 $key 須為字串');
+  throw FormatException('欄位 $key 須為非空字串');
 }
 
 String? _optionalString(Map<String, dynamic> json, String key) {

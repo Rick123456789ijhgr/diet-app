@@ -20,8 +20,6 @@ class _ColdStartPageState extends ConsumerState<ColdStartPage> {
   final _nameController = TextEditingController();
   final _brandController = TextEditingController();
   final _servingSizeController = TextEditingController();
-  final _servingsPerPackageController = TextEditingController();
-  final _netContentController = TextEditingController();
   final Map<String, TextEditingController> _nutrientControllers = {
     for (final (key, _, _) in kColdStartNutrientFields)
       key: TextEditingController(),
@@ -54,8 +52,6 @@ class _ColdStartPageState extends ConsumerState<ColdStartPage> {
     _nameController.dispose();
     _brandController.dispose();
     _servingSizeController.dispose();
-    _servingsPerPackageController.dispose();
-    _netContentController.dispose();
     for (final controller in _nutrientControllers.values) {
       controller.dispose();
     }
@@ -95,52 +91,63 @@ class _ColdStartPageState extends ConsumerState<ColdStartPage> {
       _submission = null;
     });
 
-    final repo = ref.read(coldStartRepositoryProvider);
-    final result = await repo.parseLabelPreview(
-      gtin: _gtinController.text.trim(),
-    );
+    try {
+      final repo = ref.read(coldStartRepositoryProvider);
+      final result = await repo.parseLabelPreview(
+        gtin: _gtinController.text.trim(),
+      );
 
-    if (!mounted) {
-      return;
-    }
-
-    setState(() {
-      _isParsing = false;
-      _checks = result.checks;
-      _warnings = result.warnings;
-      _ocrEngine = result.ocrEngine;
-
-      if (result.contentUnit != null && !_contentUnitManuallySet) {
-        _contentUnit = result.contentUnit!;
-        _prefilledFields.add('content_unit');
+      if (!mounted) {
+        return;
       }
 
-      if (result.servingSize != null &&
-          shouldApplyPrefill(
-            currentValue: _servingSizeController.text,
-            fieldKey: 'serving_size',
+      setState(() {
+        _checks = result.checks;
+        _warnings = result.warnings;
+        _ocrEngine = result.ocrEngine;
+
+        if (result.contentUnit != null && !_contentUnitManuallySet) {
+          _contentUnit = result.contentUnit!;
+          _prefilledFields.add('content_unit');
+        }
+
+        if (result.servingSize != null &&
+            shouldApplyPrefill(
+              currentValue: _servingSizeController.text,
+              fieldKey: 'serving_size',
+              prefilledFields: _prefilledFields,
+            )) {
+          _servingSizeController.text = result.servingSize!;
+          _prefilledFields.add('serving_size');
+        }
+
+        for (final entry in result.per100.entries) {
+          final controller = _nutrientControllers[entry.key];
+          if (controller == null) {
+            continue;
+          }
+          if (shouldApplyPrefill(
+            currentValue: controller.text,
+            fieldKey: entry.key,
             prefilledFields: _prefilledFields,
           )) {
-        _servingSizeController.text = result.servingSize!;
-        _prefilledFields.add('serving_size');
-      }
-
-      for (final entry in result.per100.entries) {
-        final controller = _nutrientControllers[entry.key];
-        if (controller == null) {
-          continue;
+            controller.text = entry.value;
+            _prefilledFields.add(entry.key);
+            _fieldErrors.remove(entry.key);
+          }
         }
-        if (shouldApplyPrefill(
-          currentValue: controller.text,
-          fieldKey: entry.key,
-          prefilledFields: _prefilledFields,
-        )) {
-          controller.text = entry.value;
-          _prefilledFields.add(entry.key);
-          _fieldErrors.remove(entry.key);
-        }
+      });
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('讀取營養標示失敗，請稍後再試')));
       }
-    });
+    } finally {
+      if (mounted) {
+        setState(() => _isParsing = false);
+      }
+    }
   }
 
   Future<void> _submit() async {
@@ -185,8 +192,8 @@ class _ColdStartPageState extends ConsumerState<ColdStartPage> {
       brand: _brandController.text.trim(),
       contentUnit: _contentUnit,
       servingSize: servingSize,
-      servingsPerPackage: _servingsPerPackageController.text.trim(),
-      netContent: _netContentController.text.trim(),
+      servingsPerPackage: '',
+      netContent: '',
       per100: {
         for (final (key, _, _) in kColdStartNutrientFields)
           if (_nutrientControllers[key]!.text.trim().isNotEmpty)
@@ -196,18 +203,29 @@ class _ColdStartPageState extends ConsumerState<ColdStartPage> {
       prefilledFields: Set.of(_prefilledFields),
     );
 
-    final submission = await ref
-        .read(coldStartRepositoryProvider)
-        .submitDraft(draft);
+    try {
+      final submission = await ref
+          .read(coldStartRepositoryProvider)
+          .submitDraft(draft);
 
-    if (!mounted) {
-      return;
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _submission = submission;
+      });
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('送出草稿失敗，請稍後再試')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
     }
-
-    setState(() {
-      _isSubmitting = false;
-      _submission = submission;
-    });
   }
 
   @override

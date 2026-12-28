@@ -15,22 +15,43 @@ class ApiClient {
     required this.baseUrl,
     http.Client? httpClient,
     this.timeout = const Duration(seconds: 8),
-  }) : _http = httpClient ?? http.Client();
+  }) : _http = httpClient ?? http.Client(),
+       _ownsClient = httpClient == null;
 
   final String baseUrl;
   final http.Client _http;
+  final bool _ownsClient;
   final Duration timeout;
 
+  /// 若由 ApiClient 自行建立底層 http.Client，釋放其連線資源。
+  void close() {
+    if (_ownsClient) {
+      _http.close();
+    }
+  }
+
   Uri _buildUri(String path) {
-    final normalizedPath = path.startsWith('/') ? path : '/$path';
-    return Uri.parse('$baseUrl$normalizedPath');
+    final base = Uri.parse(baseUrl);
+    final basePath = base.path.endsWith('/')
+        ? base.path.substring(0, base.path.length - 1)
+        : base.path;
+    final relPath = path.startsWith('/') ? path : '/$path';
+    return base.replace(path: '$basePath$relPath', query: null, fragment: null);
   }
 
   /// 取得純文字回應（例如 `GET /healthz`）。
   Future<String> getText(String path) async {
     final response = await _send(() => _http.get(_buildUri(path)));
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      return utf8.decode(response.bodyBytes).trim();
+      try {
+        return utf8.decode(response.bodyBytes).trim();
+      } on FormatException {
+        throw ApiException(
+          code: 'INVALID_RESPONSE',
+          message: '伺服器回傳非預期的文字編碼。',
+          statusCode: response.statusCode,
+        );
+      }
     }
     throw _parseError(response);
   }
@@ -73,10 +94,16 @@ class ApiClient {
         code: 'NETWORK_TIMEOUT',
         message: '連線逾時，請確認 Go API 是否已啟動。',
       );
-    } on http.ClientException catch (e) {
-      throw ApiException(code: 'NETWORK_ERROR', message: e.message);
-    } on Exception catch (e) {
-      throw ApiException(code: 'NETWORK_ERROR', message: e.toString());
+    } on http.ClientException {
+      throw const ApiException(
+        code: 'NETWORK_ERROR',
+        message: '無法連線至伺服器，請確認網路狀態或稍後再試。',
+      );
+    } on Exception {
+      throw const ApiException(
+        code: 'NETWORK_ERROR',
+        message: '網路請求發生錯誤，請稍後再試。',
+      );
     }
   }
 
