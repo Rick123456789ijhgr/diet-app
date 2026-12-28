@@ -537,6 +537,10 @@ function parseEdgeStyle(v: unknown): EdgeStyle {
   }
 }
 
+const FORBIDDEN_DIAGRAM_IDS = new Set(['__proto__', 'constructor', 'prototype'])
+const COORD_LIMIT = 100_000
+const clampCoord = (v: number) => Math.max(-COORD_LIMIT, Math.min(COORD_LIMIT, v))
+
 /**
  * 驗證並正規化匯入的 JSON（或 localStorage 內容）：缺的欄位補預設值、多的欄位丟掉，
  * 位置與尺寸對齊格點（舊檔案的元件可能不在點點上）。結構不對時丟出中文錯誤訊息。
@@ -546,11 +550,12 @@ export function parseDoc(raw: unknown): ArchDoc {
   if (raw.version !== 1) throw new Error(`不支援的版本：${String(raw.version)}`)
   const diagrams: Record<string, Diagram> = {}
   for (const [id, d] of Object.entries(raw.diagrams)) {
+    if (FORBIDDEN_DIAGRAM_IDS.has(id)) throw new Error(`不合法的圖代碼：${id}`)
     if (!isObj(d)) throw new Error(`圖 ${id} 的格式不正確`)
     const nodes: ArchNode[] = (Array.isArray(d.nodes) ? d.nodes : []).filter(isObj).map((n) => ({
       id: str(n.id) || uid('n'),
-      x: snap(num(n.x, 0)),
-      y: snap(num(n.y, 0)),
+      x: snap(clampCoord(num(n.x, 0))),
+      y: snap(clampCoord(num(n.y, 0))),
       w: snapSize(num(n.w, 240), SIZE_LIMITS.maxW),
       h: snapSize(num(n.h, 160), SIZE_LIMITS.maxH),
       kicker: str(n.kicker),
@@ -581,11 +586,11 @@ export function parseDoc(raw: unknown): ArchDoc {
     diagrams[id] = { id, level: str(d.level), title: str(d.title), nodes, edges }
   }
   const root = str(raw.root)
-  if (!diagrams[root]) throw new Error('找不到最上層的圖（root）')
-  // 指向不存在的細部圖時拿掉連結，避免點進去是空的
+  if (!Object.hasOwn(diagrams, root)) throw new Error('找不到最上層的圖（root）')
+  // 指向不存在的細部圖時拿掉連結，避免點進去是空的；使用 Object.hasOwn 避免誤判原型屬性
   for (const d of Object.values(diagrams)) {
     d.nodes = d.nodes.map((n) => {
-      if (!n.child || diagrams[n.child]) return n
+      if (!n.child || Object.hasOwn(diagrams, n.child)) return n
       const rest = { ...n }
       delete rest.child
       return rest

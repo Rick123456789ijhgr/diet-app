@@ -167,5 +167,10 @@ describe('flowPresets', () => {
     expect(loadStored()).toEqual(EMPTY)
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ edits: [], custom: [{ id: 1 }] }))
     expect(loadStored()).toEqual(EMPTY)
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ edits: { bad: { id: 'bad', name: 123 } }, custom: [] }),
+    )
+    expect(loadStored()).toEqual(EMPTY)
   })
 })

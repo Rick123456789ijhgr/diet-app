@@ -61,9 +61,15 @@ export function ImageSourcePanel({
           onChange={(params) => setSource({ ...source, params })}
         />
       ) : (
-        // 整個虛線框是 <label>，點擊任何位置都會開啟檔案選擇；input 以 sr-only 視覺隱藏但仍可用鍵盤聚焦
+        // 整個虛線框是 <label>，點擊任何位置都會開啟檔案選擇，也支援拖曳圖片；input 以 sr-only 視覺隱藏但仍可用鍵盤聚焦
         <label
           htmlFor={fileId}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault()
+            const file = e.dataTransfer.files?.[0]
+            if (file) setSource({ kind: 'upload', file })
+          }}
           className="border-card-border hover:bg-hover flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-3 py-5 text-center text-sm"
         >
           <ImagePlus className="text-muted size-6" aria-hidden />
