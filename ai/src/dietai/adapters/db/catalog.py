@@ -120,7 +120,7 @@ def _default_connect(dsn: str) -> _ConnectionLike:
     except ImportError as exc:
         raise RuntimeError("PostgresCatalog 需要安裝 psycopg：pip install -e '.[db]'") from exc
 
-    conn = psycopg.connect(dsn)
+    conn = psycopg.connect(dsn, connect_timeout=5, options="-c statement_timeout=10000")
     conn.read_only = True
     conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
     return conn

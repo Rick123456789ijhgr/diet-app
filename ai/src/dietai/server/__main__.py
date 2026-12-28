@@ -95,7 +95,8 @@ def ocr_from_env(env: Mapping[str, str]) -> OcrSetup:
         logger.warning("無法建立 OCR 引擎 %s：%s", spec, exc)
         return OcrSetup(None, None, f"無法建立 OCR 引擎 {spec}：{exc}")
     logger.info("OCR 引擎：%s（快取 %s）", raw.name, cache_dir)
-    return OcrSetup(LockedOcr(CachedOcr(raw, FileCache(cache_dir))), raw, "")
+    # 鎖包在實際引擎外、快取放在最外層：快取命中的請求不必等待正在執行中的 PaddleOCR 子行程
+    return OcrSetup(CachedOcr(LockedOcr(raw), FileCache(cache_dir)), raw, "")
 
 
 def catalog_from_env(env: Mapping[str, str]) -> tuple[FoodCatalog | None, str]:
@@ -140,6 +141,17 @@ async def serve(
         await server.stop(grace=2)
 
 
+def _is_loopback_listen(listen: str) -> bool:
+    """回報 ``host:port`` 的主機部分是否為本機回送位址（127.0.0.1、localhost、::1）。"""
+    host = listen.strip()
+    if host.startswith("["):
+        end = host.find("]")
+        host = host[1:end] if end != -1 else host
+    elif ":" in host:
+        host = host.rsplit(":", 1)[0]
+    return host.lower() in {"127.0.0.1", "localhost", "::1"}
+
+
 def main() -> None:
     """讀取環境變數（見模組說明）並啟動服務；Ctrl+C 時安靜結束，不印 traceback。"""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -147,6 +159,15 @@ def main() -> None:
     # 必須明確等於 "1" 才開啟（"true" 等其他值都視為關閉）：開發工具會讀取本機檔案，
     # 寧可漏開也不要誤開
     dev_tools = os.environ.get("WORKBENCH_DEV_TOOLS") == "1"
+    if (
+        dev_tools
+        and not _is_loopback_listen(listen)
+        and os.environ.get("WORKBENCH_ALLOW_REMOTE_DEV") != "1"
+    ):
+        raise SystemExit(
+            f"拒絕啟動：WORKBENCH_DEV_TOOLS=1 不可監聽非本機位址（{listen}）；"
+            "請改用 127.0.0.1，或在確認環境安全時另設 WORKBENCH_ALLOW_REMOTE_DEV=1"
+        )
     ocr = ocr_from_env(os.environ)
     catalog, catalog_error = catalog_from_env(os.environ)
     try:

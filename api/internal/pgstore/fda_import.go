@@ -154,13 +154,14 @@ func (db *DB) ImportFDAFoods(ctx context.Context, version string, foods []fda.Fo
 			report.AliasesAdded += int(tag.RowsAffected())
 		}
 
-		// 5. 若有被取代的舊列，把舊列的別名（包含組員手動新增的 manual 別名與 created_by）複製到新列
+		// 5. 若有被取代的舊列，把舊列的別名（包含組員手動新增的 manual 別名與 created_by）複製到新列；
+		// 加上 COALESCE(product_id, food_id) = $2 命中既有的 food_aliases_item_idx，避免迴圈內全表掃描。
 		if oldID != "" {
 			tag, err := tx.Exec(ctx, `
 				INSERT INTO food_aliases (food_id, alias, normalized, source, created_by)
 				SELECT $1, alias, normalized, source, created_by
 				FROM food_aliases
-				WHERE food_id = $2
+				WHERE COALESCE(product_id, food_id) = $2 AND food_id = $2
 				ON CONFLICT (COALESCE(product_id, food_id), normalized) DO NOTHING`,
 				newID, oldID,
 			)

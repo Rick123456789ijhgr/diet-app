@@ -65,8 +65,13 @@ export function loadStored(): StoredPresets {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return EMPTY
     const data = JSON.parse(raw) as Partial<StoredPresets>
+    const rawEdits = isObject(data.edits) ? data.edits : {}
+    const edits: Record<string, Preset> = {}
+    for (const [k, v] of Object.entries(rawEdits)) {
+      if (isPreset(v)) edits[k] = v
+    }
     return {
-      edits: isObject(data.edits) ? (data.edits as Record<string, Preset>) : {},
+      edits,
       custom: Array.isArray(data.custom) ? data.custom.filter(isPreset) : [],
       ...(typeof data.selected === 'string' ? { selected: data.selected } : {}),
     }

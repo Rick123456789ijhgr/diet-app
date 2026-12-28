@@ -6,11 +6,13 @@ E1 快速執行與找最佳流程共用：``run_experiment``／``run_methods`` �
 
 from __future__ import annotations
 
+import logging
 import queue
 import threading
 from collections.abc import Callable, Generator
 from typing import Any
 
+logger = logging.getLogger(__name__)
 Progress = Callable[[int, int], None]
 
 
@@ -36,16 +38,23 @@ def progress_events(
             raise _Cancelled
         events.put(("progress", (done, total)))
 
+    def safe_discard() -> None:
+        """執行清理，但攔截例外避免阻斷終止事件回報而造成消費者永久死鎖。"""
+        try:
+            discard()
+        except Exception:
+            logger.warning("背景工作清理失敗（%s）", name, exc_info=True)
+
     def run() -> None:
         """背景執行緒：結束狀態（done／cancelled／error）一律經佇列回報。"""
         try:
             work(progress)
             events.put(("done", None))
         except _Cancelled:
-            discard()
+            safe_discard()
             events.put(("cancelled", None))
         except BaseException as exc:  # 交給產生器在呼叫端的執行緒重新丟出
-            discard()
+            safe_discard()
             events.put(("error", exc))
 
     worker = threading.Thread(target=run, name=name, daemon=True)

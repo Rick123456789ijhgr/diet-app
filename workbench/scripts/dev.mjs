@@ -19,9 +19,17 @@ import { aiStorageEnvFrom, lockfileState, storageEnvFrom } from './devEnv.mjs'
 // 專案根目錄（本檔在 workbench/scripts/ 下，往上兩層）；不依賴從哪個目錄執行
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const isWin = process.platform === 'win32'
-const aiPort = process.env.AI_GRPC_PORT ?? '50051'
-const apiPort = process.env.API_PORT ?? '8080'
-const webPort = process.env.WEB_PORT ?? '5173'
+function parsePort(name, fallback) {
+  const raw = (process.env[name] ?? fallback).trim()
+  if (!/^\d{1,5}$/.test(raw) || Number(raw) < 1 || Number(raw) > 65535) {
+    throw new Error(`${name} 必須是 1–65535 的埠號，收到：${raw}`)
+  }
+  return raw
+}
+
+const aiPort = parsePort('AI_GRPC_PORT', '50051')
+const apiPort = parsePort('API_PORT', '8080')
+const webPort = parsePort('WEB_PORT', '5173')
 
 const venvPython = path.join(root, 'ai', '.venv', isWin ? 'Scripts/python.exe' : 'bin/python')
 // 直接以 node 執行 Vite 的 JS 進入點，不經 npx／.cmd 包裝，Windows 上不必透過 shell
@@ -168,6 +176,8 @@ const procs = [
       // 輸出不緩衝才能即時看到日誌；強制 UTF-8，Windows 主控台輸出中文時才不會因編碼出錯
       PYTHONUNBUFFERED: '1',
       PYTHONIOENCODING: 'utf-8',
+      // 絕不讓父 Shell 的寫入權限 DATABASE_URL 洩漏進 Python（規則 2）：沒有唯讀設定時顯式清除
+      DATABASE_URL: undefined,
       ...aiStorageEnv(),
     },
   },
@@ -210,9 +220,13 @@ function prefix(name, color, chunk) {
 }
 
 for (const p of procs) {
+  const childEnv = { ...process.env, ...p.env }
+  for (const [k, v] of Object.entries(p.env)) {
+    if (v === undefined) delete childEnv[k]
+  }
   const child = spawn(p.cmd, p.args, {
     cwd: p.cwd,
-    env: { ...process.env, ...p.env },
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   child.stdout.on('data', (d) => console.log(prefix(p.name, p.color, d)))

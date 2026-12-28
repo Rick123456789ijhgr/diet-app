@@ -53,7 +53,41 @@ func TestRecoverAndAccessLog(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), `"INTERNAL"`) {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(logs.String(), `"panic":"boom"`) || !strings.Contains(logs.String(), `"status":500`) {
+	if !strings.Contains(logs.String(), `"panic":"boom"`) || !strings.Contains(logs.String(), `"stack":`) || !strings.Contains(logs.String(), `"status":500`) {
 		t.Errorf("logs = %s", logs.String())
+	}
+}
+
+func TestRecoverAfterHeaderSentDoesNotCorruptStream(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	h := Chain(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("event: progress\n\n"))
+		panic("mid-stream")
+	}), RequestID, AccessLog(logger), Recover(logger))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if rec.Body.String() != "event: progress\n\n" {
+		t.Fatalf("串流不應混入 500 JSON：%q", rec.Body.String())
+	}
+	if !strings.Contains(logs.String(), `"panic":"mid-stream"`) || !strings.Contains(logs.String(), `"stack":`) {
+		t.Errorf("logs = %s", logs.String())
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	h := SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		rec.Header().Get("X-Frame-Options") != "DENY" ||
+		rec.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Errorf("安全標頭不完整：%v", rec.Header())
 	}
 }

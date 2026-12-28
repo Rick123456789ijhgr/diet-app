@@ -143,8 +143,8 @@ function Browser({
 
   const folders = data?.folders ?? []
   const chosen = folders.find((f) => f.path === selected) ?? null
-  // 「選擇資料夾」選的是：清單中選取的資料夾，沒選取時是目前所在的資料夾（起點不能選）
-  const target = chosen ? chosen.path : (data?.path ?? '')
+  // 「選擇資料夾」選的是：清單中選取的未鎖定資料夾，沒選取時是目前所在的資料夾（起點不能選）
+  const target = chosen ? (chosen.locked ? '' : chosen.path) : (data?.path ?? '')
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -430,17 +430,25 @@ function FolderList({
 
   const onKey = (e: KeyboardEvent) => {
     if (folders.length === 0) return
-    const move = (i: number) => {
-      const f = folders[Math.max(0, Math.min(folders.length - 1, i))]!
-      onSelect(f.path)
-      listRef.current
-        ?.querySelector(`[data-path="${CSS.escape(f.path)}"]`)
-        ?.scrollIntoView({ block: 'nearest' })
+    const move = (start: number, step: -1 | 1) => {
+      for (
+        let i = Math.max(0, Math.min(folders.length - 1, start));
+        i >= 0 && i < folders.length;
+        i += step
+      ) {
+        const f = folders[i]!
+        if (f.locked) continue
+        onSelect(f.path)
+        listRef.current
+          ?.querySelector(`[data-path="${CSS.escape(f.path)}"]`)
+          ?.scrollIntoView({ block: 'nearest' })
+        return
+      }
     }
-    if (e.key === 'ArrowDown') move(idx + 1)
-    else if (e.key === 'ArrowUp') move(idx < 0 ? 0 : idx - 1)
-    else if (e.key === 'Home') move(0)
-    else if (e.key === 'End') move(folders.length - 1)
+    if (e.key === 'ArrowDown') move(idx + 1, 1)
+    else if (e.key === 'ArrowUp') move(idx < 0 ? folders.length - 1 : idx - 1, -1)
+    else if (e.key === 'Home') move(0, 1)
+    else if (e.key === 'End') move(folders.length - 1, -1)
     else if (e.key === 'Enter' && idx >= 0 && !folders[idx]!.locked) onOpen(folders[idx]!.path)
     else return
     e.preventDefault()

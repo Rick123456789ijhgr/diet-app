@@ -325,6 +325,7 @@ function PolicyView({ data, arm, policy }: { data: AdaptiveRun; arm: ArmResult; 
       readout={readout}
       main={
         <MainView
+          scroll
           toolbar={
             <Segmented
               label="檢視"

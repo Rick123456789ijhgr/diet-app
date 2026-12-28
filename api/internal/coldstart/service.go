@@ -3,6 +3,7 @@ package coldstart
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -175,7 +176,13 @@ func (s *Service) UploadImage(ctx context.Context, id string, kind Kind, data []
 		return Submission{}, ErrClosed
 	}
 	ext := map[string]string{"image/jpeg": "jpg", "image/png": "png"}[img.ContentType]
-	img.ObjectKey = fmt.Sprintf("coldstart/%s/%s-%s.%s", id, kind, hex.EncodeToString(img.SHA256[:8]), ext)
+	var nonce [8]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return Submission{}, fmt.Errorf("coldstart: 產生照片識別碼: %w", err)
+	}
+	// 加上隨機碼確保每次上傳的物件鍵唯一：兩個併發上傳同一張照片時不會共用同一個物件鍵，
+	// 避免其中一方交易失敗的清理誤刪另一方已寫入資料庫的正式影像。
+	img.ObjectKey = fmt.Sprintf("coldstart/%s/%s-%s-%s.%s", id, kind, hex.EncodeToString(img.SHA256[:8]), hex.EncodeToString(nonce[:]), ext)
 	// 存檔與前處理互不相依，並行執行以縮短上傳等待
 	putErr := make(chan error, 1)
 	go func() { putErr <- s.objects.Put(ctx, img.ObjectKey, data, img.ContentType) }()
@@ -188,14 +195,12 @@ func (s *Service) UploadImage(ctx context.Context, id string, kind Kind, data []
 	if err := <-putErr; err != nil {
 		return Submission{}, fmt.Errorf("coldstart: 存入物件儲存: %w", err)
 	}
-	// 同一內容重傳時物件鍵相同：失敗時不可刪除，否則會刪到資料庫仍指向的檔案
-	if old, ok := sub.Image(kind); !ok || old.ObjectKey != img.ObjectKey {
-		defer func() {
-			if err != nil {
-				s.deleteObject(ctx, img.ObjectKey)
-			}
-		}()
-	}
+	// 每次上傳物件鍵皆唯一：交易未完成前若失敗一律清理此次上傳的物件
+	defer func() {
+		if err != nil {
+			s.deleteObject(ctx, img.ObjectKey)
+		}
+	}()
 
 	var out Submission
 	var replaced *Image
@@ -238,9 +243,11 @@ func (s *Service) UploadImage(ctx context.Context, id string, kind Kind, data []
 	return out, nil
 }
 
-// deleteObject 刪除不再被資料庫指向的物件；失敗不影響結果，只記錄。
+// deleteObject 刪除不再被資料庫指向的物件；失敗不影響結果，只記錄。加上逾時避免物件儲存無回應時阻塞 goroutine。
 func (s *Service) deleteObject(ctx context.Context, key string) {
-	if err := s.objects.Delete(context.WithoutCancel(ctx), key); err != nil {
+	delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := s.objects.Delete(delCtx, key); err != nil {
 		s.logger.WarnContext(ctx, "coldstart: 刪除照片失敗", "key", key, "err", err)
 	}
 }

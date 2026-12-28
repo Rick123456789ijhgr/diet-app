@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -83,6 +84,9 @@ func readPassword() (string, error) {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
 		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if errors.Is(err, io.EOF) && len(line) > 0 {
+			err = nil
+		}
 		return strings.TrimRight(line, "\r\n"), err
 	}
 	fmt.Fprintf(os.Stderr, "密碼（至少 %d 個字元）：", auth.MinPasswordLen)

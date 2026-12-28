@@ -311,7 +311,7 @@ export function NamingPage() {
         ) : (
           <div className="min-h-0 flex-1">
             <Split
-              main={<MainView>{<ItemsTable items={data.items} />}</MainView>}
+              main={<MainView scroll>{<ItemsTable items={data.items} />}</MainView>}
               readout={
                 <>
                   <ReadoutBlock title="統計">

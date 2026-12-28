@@ -71,7 +71,7 @@ func run(logger *slog.Logger) error {
 		opts.Catalog = product.NewItemService(db.Items())
 		appOpts.Barcode = barcode.NewService(product.NewService(db.Products()))
 		if objects != nil {
-			opts.Coldstart = coldstart.NewService(db, objects, workbench.NewPreprocessor(ai, ai), logger)
+			opts.Coldstart = coldstart.NewService(db, objects, workbench.NewPreprocessor(ai, ai).WithLogger(logger), logger)
 		}
 	}
 	// APP API（openapi/openapi.yaml），含 GET /healthz
@@ -82,7 +82,7 @@ func run(logger *slog.Logger) error {
 
 	srv := newHTTPServer(
 		listenAddr(os.Getenv("HOST"), getenv("PORT", "8080"), devTools),
-		httpmw.Chain(mux, httpmw.RequestID, httpmw.AccessLog(logger), httpmw.Recover(logger)),
+		httpmw.Chain(mux, httpmw.SecurityHeaders, httpmw.RequestID, httpmw.AccessLog(logger), httpmw.Recover(logger)),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

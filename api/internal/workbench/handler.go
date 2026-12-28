@@ -153,26 +153,46 @@ func NewHTTPHandler(svc *Service, opts Options) http.Handler {
 	})
 }
 
-// allowedBodyType 回報請求本文的 Content-Type 是否可接受：沒有本文一律可以；有本文時必須是
-// application/json 或 multipart/*。產生的程式碼解 JSON 時不看 Content-Type，若不擋，
-// 任何網頁都能用 text/plain 的跨站表單送出（這類「簡單請求」不經 CORS 預檢）觸發本機的開發工具；
-// application/json 的跨站請求則會先被瀏覽器的預檢擋下（本服務不回任何 CORS 標頭）。
+// isMultipartRoute 回報請求路徑與方法是否為實際接受 multipart/form-data 檔案上傳的端點。
+// 僅這兩條路由允許 multipart 與 maxMultipartBytes（32 MB）；其餘 JSON 端點不得以偽造
+// Content-Type: multipart/ 繞過 maxJSON（1 MB）本文上限。
+func isMultipartRoute(r *http.Request) bool {
+	if r.Method == http.MethodPost && r.URL.Path == "/workbench/v1/dev/images" {
+		return true
+	}
+	if r.Method == http.MethodPut &&
+		strings.HasPrefix(r.URL.Path, "/workbench/v1/coldstart/submissions/") &&
+		strings.Contains(r.URL.Path, "/images/") {
+		return true
+	}
+	return false
+}
+
+// allowedBodyType 回報請求本文的 Content-Type 是否可接受：沒有本文一律可以；有本文時，
+// 上傳路由須為 multipart/*，其餘路由須為 application/json。產生的程式碼解 JSON 時不看 Content-Type，
+// 若不擋，任何網頁都能用 text/plain 的跨站表單送出，或以 multipart/* 繞過 JSON 大小上限。
 func allowedBodyType(r *http.Request) bool {
 	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
 		return true
 	}
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	return err == nil && (mt == "application/json" || strings.HasPrefix(mt, "multipart/"))
+	if err != nil {
+		return false
+	}
+	if isMultipartRoute(r) {
+		return strings.HasPrefix(mt, "multipart/")
+	}
+	return mt == "application/json"
 }
 
-// limitBody 以 http.MaxBytesReader 限制請求本文大小：multipart 上傳為 maxMultipartBytes，其餘（JSON）為 maxJSON。
+// limitBody 以 http.MaxBytesReader 限制請求本文大小：僅實際上傳路由為 maxMultipartBytes，其餘（JSON）為 maxJSON。
 // 產生的程式碼解碼 JSON 時讀到上限會失敗，錯誤經 RequestErrorHandlerFunc 轉成 413（見 requestError）。
 func limitBody(w http.ResponseWriter, r *http.Request, maxJSON int64) {
 	if r.Body == nil || r.Body == http.NoBody {
 		return
 	}
 	limit := maxJSON
-	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err == nil && strings.HasPrefix(mt, "multipart/") {
+	if isMultipartRoute(r) {
 		limit = maxMultipartBytes
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)

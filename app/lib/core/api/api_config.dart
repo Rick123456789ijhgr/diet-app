@@ -1,7 +1,8 @@
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// 預設連線位址：Android 模擬器透過 `10.0.2.2` 連到開發機 `localhost:8080`。
-/// 亦可用 `--dart-define=API_BASE_URL=http://localhost:8080` 覆蓋。
+/// 正式建置請透過 `--dart-define=API_BASE_URL=https://...` 指定 HTTPS 位址。
 const String defaultApiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
   defaultValue: 'http://10.0.2.2:8080',
@@ -16,11 +17,19 @@ String normalizeBaseUrl(String raw) {
   return trimmed;
 }
 
-/// 驗證 API 基底網址是否為合法的 http/https URL。
+/// 驗證 API 基底網址是否合法（拒絕 query、fragment、userinfo；正式版僅接受 https）。
 bool isValidApiBaseUrl(String raw) {
   final uri = Uri.tryParse(normalizeBaseUrl(raw));
-  if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+  if (uri == null ||
+      !uri.hasScheme ||
+      uri.host.isEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      uri.userInfo.isNotEmpty) {
     return false;
+  }
+  if (kReleaseMode) {
+    return uri.scheme == 'https';
   }
   return uri.scheme == 'http' || uri.scheme == 'https';
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -32,7 +33,15 @@ class FileCache:
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(value)
-            os.replace(tmp, path)
+            # Windows 上併發讀取同一快取檔時 os.replace 可能短暫回傳 PermissionError，重試幾次即可
+            for attempt in range(3):
+                try:
+                    os.replace(tmp, path)
+                    return
+                except PermissionError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.01 * (attempt + 1))
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise

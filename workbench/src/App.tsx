@@ -1,9 +1,47 @@
-import { createBrowserRouter, Navigate, RouterProvider, useLocation } from 'react-router'
+import {
+  createBrowserRouter,
+  isRouteErrorResponse,
+  Navigate,
+  RouterProvider,
+  useLocation,
+  useRouteError,
+} from 'react-router'
 
 import { LoginGate } from '@/components/coldstart/LoginGate'
 import { AppShell } from '@/components/layout/AppShell'
+import { Button } from '@/components/ui/primitives'
 import { HomePage } from '@/pages/HomePage'
 import { PlaceholderPage } from '@/pages/PlaceholderPage'
+
+function HydrateFallback() {
+  return null
+}
+
+/** 路由與執行期錯誤邊界：避免單一頁面例外導致整站白屏或出現預設英文錯誤頁。 */
+function RouteErrorBoundary() {
+  const err = useRouteError()
+  const detail = isRouteErrorResponse(err)
+    ? `${err.status} ${err.statusText}`
+    : err instanceof Error
+      ? err.message
+      : '發生未預期的錯誤'
+  return (
+    <div className="bg-canvas text-ink flex min-h-screen items-center justify-center p-6">
+      <div className="bg-card border-card-border shadow-card max-w-md space-y-3 rounded-lg border p-5">
+        <h1 className="text-base font-semibold">頁面發生錯誤</h1>
+        <p className="text-muted text-sm break-words">{detail}</p>
+        <div className="flex gap-2">
+          <Button variant="primary" onClick={() => window.location.reload()}>
+            重新載入
+          </Button>
+          <Button variant="outline" onClick={() => (window.location.href = '/')}>
+            回首頁
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 /** 架構圖的舊網址（/arch、/arch/diagram）導向通用工具底下的新網址，保留 ?d= 等參數。 */
 function ToArch() {
@@ -31,12 +69,16 @@ export const routes = [
   {
     // 架構圖編輯器：從檢視頁以新分頁開啟的全頁編輯介面，不套工作台外框
     path: 'arch/edit',
+    HydrateFallback,
+    errorElement: <RouteErrorBoundary />,
     lazy: async () => ({
       Component: (await import('@/pages/arch/ArchEditorPage')).ArchEditorPage,
     }),
   },
   {
     element: <AppShell />,
+    HydrateFallback,
+    errorElement: <RouteErrorBoundary />,
     children: [
       { index: true, element: <HomePage /> },
       // 只點模組時導向第一個工具；replace 讓「上一頁」不會回到 /m1 又被導回來
@@ -125,6 +167,7 @@ export const routes = [
       },
       // 其餘網址（尚未完成的模組或頁面）一律交給佔位頁；React Router 依路徑明確度排序，靜態路由會優先比對
       { path: ':module/:tool?', element: <PlaceholderPage /> },
+      { path: '*', element: <PlaceholderPage /> },
     ],
   },
 ]

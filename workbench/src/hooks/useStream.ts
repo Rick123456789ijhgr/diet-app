@@ -26,14 +26,21 @@ export function useStream<E>(path: string) {
   // 已排定的 flush；非 null 時不再另排，確保每個 FLUSH_MS 視窗最多更新一次畫面
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // 複製一份新陣列給 state，React 才會偵測到變更並重繪
+  // 複製一份新陣列給 state，React 才會偵測到變更並重繪；同時清掉尚未觸發的計時器避免重覆更新或競態
   const flush = useCallback(() => {
-    timer.current = null
+    if (timer.current !== null) {
+      clearTimeout(timer.current)
+      timer.current = null
+    }
     setEvents(buffer.current.slice())
   }, [])
 
   // 先清成 null 再讓 run 的 catch 判斷：abort.current === null 代表「使用者取消」而非「被新執行取代」
   const cancel = useCallback(() => {
+    if (timer.current !== null) {
+      clearTimeout(timer.current)
+      timer.current = null
+    }
     abort.current?.abort()
     abort.current = null
   }, [])

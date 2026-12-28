@@ -6,32 +6,45 @@ import (
 	"time"
 )
 
-// 失敗紀錄追蹤的帳號數有硬上限：滿了先清過期紀錄，仍滿就暫停新帳號登入，已追蹤的帳號照常計數。
+// 失敗紀錄追蹤的帳號數有硬上限：滿了先清過期紀錄，仍滿時優先淘汰尚未鎖定的最舊紀錄，
+// 確保記憶體有界、已鎖定帳號持續受鎖，且大量不存在帳號洗版不會全域鎖死正常新帳號。
 func TestBeginAttemptCapsTrackedUsernames(t *testing.T) {
 	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 	s := &Service{now: func() time.Time { return now }, failures: map[string][]time.Time{}}
-	for i := 0; i < maxTrackedUsernames; i++ {
+
+	// 先讓一個帳號達鎖定門檻（maxFailures 次）
+	for i := 0; i < maxFailures; i++ {
+		if _, ok := s.beginAttempt("locked_user"); !ok {
+			t.Fatalf("locked_user 第 %d 次被擋", i+1)
+		}
+	}
+	// 用單次失敗的不存在帳號塞滿其餘名額
+	now = now.Add(time.Second)
+	for i := 0; i < maxTrackedUsernames-1; i++ {
 		if _, ok := s.beginAttempt(fmt.Sprintf("user%d", i)); !ok {
 			t.Fatalf("第 %d 個帳號被擋", i)
 		}
 	}
-	if _, ok := s.beginAttempt("newcomer"); ok {
-		t.Error("追蹤的帳號數已滿時，新帳號應暫停登入")
+	// 新帳號不會被全域鎖死，同時追蹤總數不超過上限
+	now = now.Add(time.Second)
+	if _, ok := s.beginAttempt("newcomer"); !ok {
+		t.Error("未鎖定的正常新帳號不應被不存在帳號洗版鎖死")
 	}
-	if _, ok := s.beginAttempt("user0"); !ok {
-		t.Error("已追蹤的帳號應照常計數")
+	if len(s.failures) > maxTrackedUsernames {
+		t.Errorf("追蹤 %d 個帳號，超過上限 %d", len(s.failures), maxTrackedUsernames)
 	}
-	if len(s.failures) != maxTrackedUsernames {
-		t.Errorf("追蹤 %d 個帳號，上限 %d", len(s.failures), maxTrackedUsernames)
+	// 已鎖定帳號仍維持鎖定狀態（不會被洗版擠掉）
+	if _, ok := s.beginAttempt("locked_user"); ok {
+		t.Error("已鎖定帳號在洗版後應維持鎖定")
 	}
 
-	// 紀錄過期後清掉，新帳號又可以登入
+	// 紀錄全部過期後，新帳號可登入且過期紀錄會被清掉
 	now = now.Add(lockWindow + time.Second)
-	if _, ok := s.beginAttempt("newcomer"); !ok {
+	if _, ok := s.beginAttempt("after_expiry"); !ok {
 		t.Error("過期紀錄清掉後，新帳號應可登入")
 	}
 	if len(s.failures) != 1 {
-		t.Errorf("清理後仍追蹤 %d 個帳號", len(s.failures))
+		t.Errorf("清理後仍追蹤 %d 個帳號，預期 1", len(s.failures))
 	}
 }
 

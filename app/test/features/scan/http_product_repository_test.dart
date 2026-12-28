@@ -159,5 +159,32 @@ void main() {
       expect(result, isA<BarcodeFailure>());
       expect((result as BarcodeFailure).code, 'INVALID_RESPONSE');
     });
+
+    test('returns false on invalid UTF-8 bytes from /healthz', () async {
+      final repo = createRepo(
+        (_) async => http.Response.bytes(const [0xff, 0xfe], 200),
+      );
+      expect(await repo.checkHealth(), isFalse);
+    });
+
+    test('rejects unknown content_unit or empty required fields', () async {
+      final repo = createRepo(
+        (_) async => http.Response(
+          jsonEncode({
+            'id': '00000000-0000-0000-0000-000000000001',
+            'gtin': '04710088431234',
+            'barcode': '4710088431234',
+            'name': '示範產品',
+            'content_unit': 'oz',
+            'nutrition': [],
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        ),
+      );
+      final result = await repo.lookupByBarcode('4710088431234');
+      expect(result, isA<BarcodeFailure>());
+      expect((result as BarcodeFailure).code, 'INVALID_RESPONSE');
+    });
   });
 }

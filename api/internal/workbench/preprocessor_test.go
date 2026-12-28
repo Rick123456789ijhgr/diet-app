@@ -130,3 +130,21 @@ func TestPreprocessorLabelReadingFailureKeepsQuad(t *testing.T) {
 		t.Errorf("前處理 = %+v", got)
 	}
 }
+
+func TestPreprocessorSanitizesInternal5xxErrors(t *testing.T) {
+	failing := fakeLabel{err: &aiclient.Error{
+		Code:    codes.Unavailable,
+		Reason:  "AI_UNAVAILABLE",
+		Message: "dial tcp 10.0.0.5:50051: connect: connection refused",
+	}}
+	got := NewPreprocessor(labelAI(), failing).Preprocess(context.Background(), coldstart.KindLabel, []byte("img"))
+	if got.Error == "" {
+		t.Fatal("應記錄錯誤")
+	}
+	if got.Error == "營養標示讀取失敗：dial tcp 10.0.0.5:50051: connect: connection refused" {
+		t.Fatalf("不應洩漏內部連線細節：%q", got.Error)
+	}
+	if got.Error != "營養標示讀取失敗：伺服器發生未預期的錯誤" {
+		t.Errorf("Error = %q", got.Error)
+	}
+}

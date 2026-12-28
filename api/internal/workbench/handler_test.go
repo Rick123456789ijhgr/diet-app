@@ -284,6 +284,43 @@ func TestWithoutDatabaseLoginAndColdstartAre503(t *testing.T) {
 		decode[api.Error](t, resp).Code != "DB_UNAVAILABLE" {
 		t.Fatalf("登入 status = %d", resp.StatusCode)
 	}
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/workbench/v1/auth/logout"},
+		{http.MethodGet, "/workbench/v1/coldstart/submissions"},
+		{http.MethodGet, "/workbench/v1/catalog/items"},
+	} {
+		req, err := http.NewRequest(tc.method, url+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := decode[api.Error](t, resp)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusServiceUnavailable || got.Code != "DB_UNAVAILABLE" {
+			t.Errorf("%s %s status = %d code = %q，預期 503 DB_UNAVAILABLE", tc.method, tc.path, resp.StatusCode, got.Code)
+		}
+	}
+}
+
+func TestJSONRouteRejectsMultipartContentType(t *testing.T) {
+	url := newServer(t, &fakeAI{}, true).URL
+	req, err := http.NewRequest(http.MethodPost, url+"/workbench/v1/auth/login",
+		strings.NewReader(`{"username":"a","password":"b"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || decode[api.Error](t, resp).Code != "INVALID_REQUEST" {
+		t.Fatalf("JSON 路由偽造 multipart Content-Type 應回 400 INVALID_REQUEST，得到 %d", resp.StatusCode)
+	}
 }
 
 func multipartBody(t *testing.T, fields map[string]string, file []byte) (*bytes.Buffer, string) {

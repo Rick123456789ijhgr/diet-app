@@ -1,5 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 /// 啟動即時條碼掃描畫面並回傳掃到的條碼字串（取消則回傳 `null`）。
@@ -67,6 +69,21 @@ class _BarcodeScannerPageState extends State<BarcodeScannerPage> {
     Navigator.of(context).pop(code);
   }
 
+  Future<void> _runControllerAction(
+    Future<void> Function() action,
+    String failureMessage,
+  ) async {
+    try {
+      await action();
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(failureMessage)));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -85,25 +102,26 @@ class _BarcodeScannerPageState extends State<BarcodeScannerPage> {
               final isOn = state.torchState == TorchState.on;
               return IconButton(
                 tooltip: isOn ? '關閉閃光燈 · Torch Off' : '開啟閃光燈 · Torch On',
-                onPressed: _controller.toggleTorch,
+                onPressed: () =>
+                    _runControllerAction(_controller.toggleTorch, '無法切換閃光燈'),
                 icon: Icon(isOn ? Icons.flash_on : Icons.flash_off),
               );
             },
           ),
           IconButton(
             tooltip: '切換鏡頭 · Switch Camera',
-            onPressed: _controller.switchCamera,
+            onPressed: () =>
+                _runControllerAction(_controller.switchCamera, '無法切換相機鏡頭'),
             icon: const Icon(Icons.cameraswitch_outlined),
           ),
         ],
       ),
       body: LayoutBuilder(
         builder: (context, constraints) {
-          final width = _scanWindowWidth.clamp(0.0, constraints.maxWidth - 32);
-          final height = _scanWindowHeight.clamp(
-            0.0,
-            constraints.maxHeight - 120,
-          );
+          final maxW = math.max(0.0, constraints.maxWidth - 32);
+          final maxH = math.max(0.0, constraints.maxHeight - 120);
+          final width = _scanWindowWidth.clamp(0.0, maxW);
+          final height = _scanWindowHeight.clamp(0.0, maxH);
           final scanWindow = Rect.fromCenter(
             center: Offset(constraints.maxWidth / 2, constraints.maxHeight / 2),
             width: width,
@@ -117,8 +135,11 @@ class _BarcodeScannerPageState extends State<BarcodeScannerPage> {
                 controller: _controller,
                 scanWindow: scanWindow,
                 onDetect: _onDetect,
-                errorBuilder: (context, error) =>
-                    _ScannerErrorView(error: error, onRetry: _controller.start),
+                errorBuilder: (context, error) => _ScannerErrorView(
+                  error: error,
+                  onRetry: () =>
+                      _runControllerAction(_controller.start, '重新啟動相機失敗'),
+                ),
               ),
               IgnorePointer(
                 child: CustomPaint(

@@ -197,7 +197,7 @@ class _BarcodeLookupCard extends StatelessWidget {
               controller: controller,
               keyboardType: TextInputType.number,
               textInputAction: TextInputAction.search,
-              onSubmitted: (_) => onSubmit(),
+              onSubmitted: isLoading ? null : (_) => onSubmit(),
               decoration: InputDecoration(
                 labelText: '條碼數字 · Barcode',
                 hintText: '例如 4710088431234',

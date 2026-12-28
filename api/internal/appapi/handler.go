@@ -47,8 +47,12 @@ func Register(mux *http.ServeMux, opts Options) {
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			e := toError(err)
 			if e.Status >= http.StatusInternalServerError && e.Code != codeDBUnavailable && e.Code != codeNotImplemented {
+				reqID := requestid.From(r.Context())
 				logger.ErrorContext(r.Context(), "appapi",
-					"request_id", requestid.From(r.Context()), "path", r.URL.Path, "err", err)
+					"request_id", reqID, "path", r.URL.Path, "err", err)
+				if reqID != "" {
+					e = &Error{e.Status, e.Code, e.Message + "；回報問題時請附上 request_id：" + reqID, ""}
+				}
 			}
 			writeError(w, e)
 		},

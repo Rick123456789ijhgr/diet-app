@@ -550,6 +550,10 @@ describe('parseDoc', () => {
     expect(() => parseDoc(null)).toThrow('缺少 diagrams')
     expect(() => parseDoc({ version: 2, diagrams: {} })).toThrow('不支援的版本')
     expect(() => parseDoc({ version: 1, root: 'x', diagrams: {} })).toThrow('root')
+    expect(() => parseDoc({ version: 1, root: 'constructor', diagrams: {} })).toThrow('root')
+    expect(() =>
+      parseDoc({ version: 1, root: 'a', diagrams: { constructor: { level: '', title: '' } } }),
+    ).toThrow('不合法的圖代碼')
   })
 })
 
