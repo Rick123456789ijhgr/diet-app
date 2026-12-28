@@ -33,9 +33,9 @@ export default defineConfig({
     // changeOrigin: false 保留原本的 Host 標頭，不改成目標位址。SSE 串流同樣經這個代理轉送。
     proxy: { '/workbench': { target: apiTarget, changeOrigin: false } },
   },
-  // Vitest：jsdom 模擬瀏覽器；MSW 等共用設定在 setup.ts；不處理 CSS 以加快測試
+  // Vitest：jsdom 模擬瀏覽器（保留 Node 原生 AbortController 以相容 Node 22／24）；MSW 等共用設定在 setup.ts
   test: {
-    environment: 'jsdom',
+    environment: './src/test/jsdom-env.ts',
     globals: true,
     setupFiles: ['src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs'],
