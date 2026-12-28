@@ -21,9 +21,10 @@ type tokenKey struct{}
 type sessionErrKey struct{}
 
 // withSession 由 Cookie 取得登入者放進 context；沒有或無效時不處理（需要登入的路由自行回 401）。
+// 若伺服器未設定資料庫（h.auth == nil），記下 coldstart.ErrUnavailable，讓所有需要登入的路由統一回 503 DB_UNAVAILABLE。
 func (h *handler) withSession(r *http.Request) *http.Request {
 	if h.auth == nil {
-		return r
+		return r.WithContext(context.WithValue(r.Context(), sessionErrKey{}, coldstart.ErrUnavailable))
 	}
 	c, err := r.Cookie(SessionCookie)
 	if err != nil || c.Value == "" {

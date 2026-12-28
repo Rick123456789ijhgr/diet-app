@@ -61,6 +61,9 @@ func (m *MinIO) Put(ctx context.Context, key string, data []byte, contentType st
 	return err
 }
 
+// MaxObjectBytes 限制 Get 單次讀入記憶體的上限（64 MiB，高於冷啟動照片 31 MB 上限），避免異常大檔導致 OOM。
+const MaxObjectBytes = 64 << 20
+
 func (m *MinIO) Get(ctx context.Context, key string) ([]byte, error) {
 	obj, err := m.client.GetObject(ctx, m.bucket, key, minio.GetObjectOptions{})
 	if err != nil {
@@ -68,12 +71,19 @@ func (m *MinIO) Get(ctx context.Context, key string) ([]byte, error) {
 	}
 	defer obj.Close()
 	// GetObject 是延遲的：Stat 才會真的發出請求，物件不存在時在這裡得知
-	if _, err := obj.Stat(); err != nil {
-		return nil, notFoundOr(err)
-	}
-	data, err := io.ReadAll(obj)
+	info, err := obj.Stat()
 	if err != nil {
 		return nil, notFoundOr(err)
+	}
+	if info.Size > MaxObjectBytes {
+		return nil, fmt.Errorf("objstore: 物件 %s 超過大小上限（%d > %d）", key, info.Size, MaxObjectBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(obj, MaxObjectBytes+1))
+	if err != nil {
+		return nil, notFoundOr(err)
+	}
+	if int64(len(data)) > MaxObjectBytes {
+		return nil, fmt.Errorf("objstore: 物件 %s 超過大小上限（%d）", key, MaxObjectBytes)
 	}
 	return data, nil
 }

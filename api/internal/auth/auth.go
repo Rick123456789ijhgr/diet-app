@@ -43,7 +43,7 @@ const MinPasswordLen = 10
 // 登入限制：同一帳號在 lockWindow 內失敗 maxFailures 次後暫停登入；
 // argon2id 每次約用 64 MiB，同時最多計算 maxConcurrentHashes 個，避免大量請求耗盡記憶體。
 // 失敗紀錄最多追蹤 maxTrackedUsernames 個帳號（帳號名稱最長 32 碼，約數 MB）；
-// 清掉過期紀錄後仍滿時，暫停尚未追蹤的帳號登入（ErrTooManyAttempts），寧可暫時擋人也不無限成長。
+// 清掉過期紀錄後仍滿時，優先淘汰尚未達鎖定門檻的最舊紀錄，維持記憶體有界且避免大量不存在帳號洗版鎖死正常組員。
 const (
 	maxFailures         = 10
 	lockWindow          = 15 * time.Minute
@@ -208,7 +208,9 @@ func (s *Service) recent(username string) []time.Time {
 	return kept
 }
 
-// beginAttempt 在帳號未鎖定時記下一次嘗試並回傳其時間；已鎖定或追蹤的帳號數已滿時回傳 false。
+// beginAttempt 在帳號未鎖定時記下一次嘗試並回傳其時間；已鎖定時回傳 false。
+// 失敗紀錄達 maxTrackedUsernames 上限時，先清掉過期紀錄；仍滿時優先淘汰尚未鎖定的最舊帳號紀錄
+// （避免大量不存在帳號洗版把正常組員全部鎖在門外，同時維持記憶體有界）。
 func (s *Service) beginAttempt(username string) (time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -217,17 +219,43 @@ func (s *Service) beginAttempt(username string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	if recent == nil && len(s.failures) >= maxTrackedUsernames {
-		// 大量不同帳號（含不存在的）失敗時，先清掉過期的紀錄；仍滿就暫停新帳號登入
 		for name := range s.failures {
 			s.recent(name)
 		}
 		if len(s.failures) >= maxTrackedUsernames {
-			return time.Time{}, false
+			s.evictOne()
 		}
 	}
 	t := s.now()
 	s.failures[username] = append(recent, t)
 	return t, true
+}
+
+// evictOne 淘汰一筆失敗紀錄以維持 maxTrackedUsernames 上限：優先淘汰尚未達鎖定門檻的最舊紀錄，
+// 避免攻擊者用不存在帳號擠掉已鎖定帳號的鎖定狀態，也不會全域鎖死正常使用者。
+func (s *Service) evictOne() {
+	var unlockedVictim, anyVictim string
+	var unlockedOldest, anyOldest time.Time
+	for name, list := range s.failures {
+		if len(list) == 0 {
+			delete(s.failures, name)
+			return
+		}
+		last := list[len(list)-1]
+		if anyVictim == "" || last.Before(anyOldest) {
+			anyVictim, anyOldest = name, last
+		}
+		if len(list) < maxFailures && (unlockedVictim == "" || last.Before(unlockedOldest)) {
+			unlockedVictim, unlockedOldest = name, last
+		}
+	}
+	if unlockedVictim != "" {
+		delete(s.failures, unlockedVictim)
+		return
+	}
+	if anyVictim != "" {
+		delete(s.failures, anyVictim)
+	}
 }
 
 // cancelAttempt 撤回 beginAttempt 記下的那一次嘗試（例如查詢帳號時資料庫出錯）。

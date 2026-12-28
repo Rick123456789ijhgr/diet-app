@@ -1,14 +1,26 @@
-// Package httpmw 提供共用的 HTTP 中介層：請求 ID、存取日誌、panic 復原。
+// Package httpmw 提供共用的 HTTP 中介層：安全標頭、請求 ID、存取日誌、panic 復原。
 package httpmw
 
 import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"runtime/debug"
 	"time"
 
 	"github.com/your-org/diet-app/api/internal/platform/requestid"
 )
+
+// SecurityHeaders 補上基本的瀏覽器安全標頭（防止 MIME 嗅探、點擊劫持與 Referer 外洩）。
+func SecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
 
 // 只接受簡單的請求 ID，避免把任意字串寫進日誌與 gRPC metadata
 var validID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
@@ -51,35 +63,54 @@ func AccessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// Recover 把 handler 的 panic 轉成 500（JSON 錯誤格式），並記錄 panic 的值。
+// Recover 把 handler 的 panic 轉成 500（JSON 錯誤格式），並記錄 panic 值與堆疊。
+// 若回應標頭已送出（例如 SSE 串流途中），只記錄日誌而不再寫出錯誤本文，避免污染串流。
 func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			defer func() {
 				if v := recover(); v != nil {
 					if v == http.ErrAbortHandler {
 						panic(v)
 					}
 					logger.ErrorContext(r.Context(), "panic",
-						"request_id", requestid.From(r.Context()), "panic", v)
-					w.Header().Set("Content-Type", "application/json; charset=utf-8")
-					w.WriteHeader(http.StatusInternalServerError)
-					_, _ = w.Write([]byte(`{"code":"INTERNAL","message":"internal error"}`))
+						"request_id", requestid.From(r.Context()),
+						"panic", v,
+						"stack", string(debug.Stack()),
+					)
+					if rec.wroteHeader {
+						return
+					}
+					rec.Header().Set("Content-Type", "application/json; charset=utf-8")
+					rec.WriteHeader(http.StatusInternalServerError)
+					_, _ = rec.Write([]byte(`{"code":"INTERNAL","message":"internal error"}`))
 				}
 			}()
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(rec, r)
 		})
 	}
 }
 
 type statusRecorder struct {
 	http.ResponseWriter
-	status int
+	status      int
+	wroteHeader bool
 }
 
 func (r *statusRecorder) WriteHeader(status int) {
-	r.status = status
+	if !r.wroteHeader {
+		r.status = status
+		r.wroteHeader = true
+	}
 	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Write(p []byte) (int, error) {
+	if !r.wroteHeader {
+		r.wroteHeader = true
+	}
+	return r.ResponseWriter.Write(p)
 }
 
 // Unwrap 讓 http.ResponseController 能取得底層的 ResponseWriter（SSE 需要 Flush）。

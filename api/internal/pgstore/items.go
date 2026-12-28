@@ -7,14 +7,18 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/your-org/diet-app/api/internal/product"
 )
 
 // Items 回傳 product.ItemRepository 的實作，供 product.ItemService 存取產品、食藥署食物與品名別名。
-func (db *DB) Items() product.ItemRepository { return itemRepo{q: db.pool} }
+func (db *DB) Items() product.ItemRepository { return itemRepo{pool: db.pool, q: db.pool} }
 
-type itemRepo struct{ q querier }
+type itemRepo struct {
+	pool *pgxpool.Pool
+	q    querier
+}
 
 var _ product.ItemRepository = itemRepo{}
 
@@ -157,54 +161,64 @@ func (r itemRepo) Search(ctx context.Context, filter product.SearchFilter, norma
 		normPattern = "%" + escapeLike(normalizedQuery) + "%"
 	}
 	rows, err := r.q.Query(ctx, `
-		SELECT i.item_kind, i.item_id::text, i.name, i.name_en, i.brand, i.category, i.data_category,
-		       i.gtin, i.unit, i.serving_size::text, i.refuse_rate::text,
-		       i.energy_kcal::text, i.protein_g::text, i.fat_g::text, i.saturated_fat_g::text,
-		       i.trans_fat_g::text, i.carbohydrate_g::text, i.sugar_g::text, i.sodium_mg::text,
-		       i.per_100_source,
+		WITH matched AS (
+			SELECT i.item_kind, i.item_id, i.name, i.name_en, i.brand, i.category, i.data_category,
+			       i.gtin, i.unit, i.serving_size, i.refuse_rate,
+			       i.energy_kcal, i.protein_g, i.fat_g, i.saturated_fat_g,
+			       i.trans_fat_g, i.carbohydrate_g, i.sugar_g, i.sodium_mg,
+			       i.per_100_source,
+			       COUNT(*) OVER() AS total_count
+			FROM ai_food_items_v1 i
+			LEFT JOIN products p ON i.item_kind = 'product' AND p.id = i.item_id
+			WHERE ($1 = '' OR i.item_kind = $1)
+			  AND ($2 = ''
+			    OR i.name ILIKE $2 ESCAPE '\'
+			    OR COALESCE(i.name_en, '') ILIKE $2 ESCAPE '\'
+			    OR COALESCE(i.brand, '') ILIKE $2 ESCAPE '\'
+			    OR COALESCE(i.category, '') ILIKE $2 ESCAPE '\'
+			    OR COALESCE(i.gtin, '') ILIKE $2 ESCAPE '\'
+			    OR COALESCE(p.barcode, '') ILIKE $2 ESCAPE '\'
+			    OR ($3 <> '' AND (
+			        regexp_replace(lower(normalize(i.name, NFKC)), '\s+', '', 'g') LIKE $3 ESCAPE '\'
+			        OR regexp_replace(lower(normalize(COALESCE(i.name_en, ''), NFKC)), '\s+', '', 'g') LIKE $3 ESCAPE '\'
+			        OR regexp_replace(lower(normalize(COALESCE(i.brand, ''), NFKC)), '\s+', '', 'g') LIKE $3 ESCAPE '\'
+			        OR regexp_replace(lower(normalize(COALESCE(i.category, ''), NFKC)), '\s+', '', 'g') LIKE $3 ESCAPE '\'
+			    ))
+			    OR EXISTS (
+			        SELECT 1 FROM food_aliases a
+			        WHERE COALESCE(a.product_id, a.food_id) = i.item_id
+			          AND ((i.item_kind = 'product' AND a.product_id = i.item_id)
+			            OR (i.item_kind = 'food'    AND a.food_id = i.item_id))
+			          AND (a.alias ILIKE $2 ESCAPE '\'
+			            OR ($3 <> '' AND a.normalized LIKE $3 ESCAPE '\'))
+			    )
+			  )
+			ORDER BY i.item_kind, i.name, i.item_id
+			LIMIT $4
+		)
+		SELECT m.item_kind, m.item_id::text, m.name, m.name_en, m.brand, m.category, m.data_category,
+		       m.gtin, m.unit, m.serving_size::text, m.refuse_rate::text,
+		       m.energy_kcal::text, m.protein_g::text, m.fat_g::text, m.saturated_fat_g::text,
+		       m.trans_fat_g::text, m.carbohydrate_g::text, m.sugar_g::text, m.sodium_mg::text,
+		       m.per_100_source,
 		       COALESCE(ARRAY(
 		           SELECT a.alias FROM food_aliases a
-		           WHERE COALESCE(a.product_id, a.food_id) = i.item_id
-		             AND ((i.item_kind = 'product' AND a.product_id = i.item_id)
-		               OR (i.item_kind = 'food'    AND a.food_id = i.item_id))
+		           WHERE COALESCE(a.product_id, a.food_id) = m.item_id
+		             AND ((m.item_kind = 'product' AND a.product_id = m.item_id)
+		               OR (m.item_kind = 'food'    AND a.food_id = m.item_id))
 		           ORDER BY a.created_at, a.id
 		       ), ARRAY[]::text[]),
 		       COALESCE(ARRAY(
 		           SELECT a.alias FROM food_aliases a
-		           WHERE COALESCE(a.product_id, a.food_id) = i.item_id
-		             AND ((i.item_kind = 'product' AND a.product_id = i.item_id)
-		               OR (i.item_kind = 'food'    AND a.food_id = i.item_id))
+		           WHERE COALESCE(a.product_id, a.food_id) = m.item_id
+		             AND ((m.item_kind = 'product' AND a.product_id = m.item_id)
+		               OR (m.item_kind = 'food'    AND a.food_id = m.item_id))
 		             AND a.source = 'manual'
 		           ORDER BY a.created_at, a.id
 		       ), ARRAY[]::text[]),
-		       COUNT(*) OVER() AS total_count
-		FROM ai_food_items_v1 i
-		LEFT JOIN products p ON i.item_kind = 'product' AND p.id = i.item_id
-		WHERE ($1 = '' OR i.item_kind = $1)
-		  AND ($2 = ''
-		    OR i.name ILIKE $2 ESCAPE '\'
-		    OR COALESCE(i.name_en, '') ILIKE $2 ESCAPE '\'
-		    OR COALESCE(i.brand, '') ILIKE $2 ESCAPE '\'
-		    OR COALESCE(i.category, '') ILIKE $2 ESCAPE '\'
-		    OR COALESCE(i.gtin, '') ILIKE $2 ESCAPE '\'
-		    OR COALESCE(p.barcode, '') ILIKE $2 ESCAPE '\'
-		    OR ($3 <> '' AND (
-		        regexp_replace(lower(normalize(i.name, NFKC)), '\s+', '', 'g') LIKE $3 ESCAPE '\'
-		        OR regexp_replace(lower(normalize(COALESCE(i.name_en, ''), NFKC)), '\s+', '', 'g') LIKE $3 ESCAPE '\'
-		        OR regexp_replace(lower(normalize(COALESCE(i.brand, ''), NFKC)), '\s+', '', 'g') LIKE $3 ESCAPE '\'
-		        OR regexp_replace(lower(normalize(COALESCE(i.category, ''), NFKC)), '\s+', '', 'g') LIKE $3 ESCAPE '\'
-		    ))
-		    OR EXISTS (
-		        SELECT 1 FROM food_aliases a
-		        WHERE COALESCE(a.product_id, a.food_id) = i.item_id
-		          AND ((i.item_kind = 'product' AND a.product_id = i.item_id)
-		            OR (i.item_kind = 'food'    AND a.food_id = i.item_id))
-		          AND (a.alias ILIKE $2 ESCAPE '\'
-		            OR ($3 <> '' AND a.normalized LIKE $3 ESCAPE '\'))
-		    )
-		  )
-		ORDER BY i.item_kind, i.name, i.item_id
-		LIMIT $4`,
+		       m.total_count
+		FROM matched m
+		ORDER BY m.item_kind, m.name, m.item_id`,
 		string(filter.Kind), qPattern, normPattern, filter.Limit,
 	)
 	if err != nil {
@@ -298,33 +312,43 @@ func (r itemRepo) AddAlias(ctx context.Context, ref product.ItemRef, alias, norm
 // DeleteAlias 刪除目前有效品項的一筆手動別名（僅限 source = 'manual'）。
 // 品項不存在（或食物已被取代）回傳 product.ErrNotFound；找不到該別名回傳 product.ErrAliasNotFound；
 // 非手動別名（source = 'fda_common_name'）回傳 product.ErrAliasNotManual。
+// 在單一交易中對有效食物加 FOR SHARE 鎖，與 ImportFDAFoods（FOR UPDATE）協調，避免刪到已被取代的舊列。
 func (r itemRepo) DeleteAlias(ctx context.Context, ref product.ItemRef, normalized string) error {
 	if !validID(ref.ID) {
 		return product.ErrNotFound
 	}
-	var existsSQL, findAliasSQL string
+	var lockSQL, findAliasSQL string
 	switch ref.Kind {
 	case product.KindProduct:
-		existsSQL = `SELECT EXISTS (SELECT 1 FROM products WHERE id = $1)`
+		lockSQL = `SELECT id::text FROM products WHERE id = $1 FOR SHARE`
 		findAliasSQL = `SELECT id::text, source FROM food_aliases
-		                WHERE COALESCE(product_id, food_id) = $1 AND product_id = $1 AND normalized = $2`
+		                WHERE COALESCE(product_id, food_id) = $1 AND product_id = $1 AND normalized = $2
+		                FOR UPDATE`
 	case product.KindFood:
-		existsSQL = `SELECT EXISTS (SELECT 1 FROM foods WHERE id = $1 AND superseded_at IS NULL)`
+		lockSQL = `SELECT id::text FROM foods WHERE id = $1 AND superseded_at IS NULL FOR SHARE`
 		findAliasSQL = `SELECT id::text, source FROM food_aliases
-		                WHERE COALESCE(product_id, food_id) = $1 AND food_id = $1 AND normalized = $2`
+		                WHERE COALESCE(product_id, food_id) = $1 AND food_id = $1 AND normalized = $2
+		                FOR UPDATE`
 	default:
 		return product.ErrNotFound
 	}
-	var exists bool
-	if err := r.q.QueryRow(ctx, existsSQL, ref.ID).Scan(&exists); err != nil {
-		return fmt.Errorf("pgstore: 檢查品項存在: %w", err)
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("pgstore: 開始刪除別名交易: %w", err)
 	}
-	if !exists {
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var lockedID string
+	err = tx.QueryRow(ctx, lockSQL, ref.ID).Scan(&lockedID)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return product.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("pgstore: 檢查品項存在: %w", err)
 	}
 
 	var aliasID, source string
-	err := r.q.QueryRow(ctx, findAliasSQL, ref.ID, normalized).Scan(&aliasID, &source)
+	err = tx.QueryRow(ctx, findAliasSQL, ref.ID, normalized).Scan(&aliasID, &source)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return product.ErrAliasNotFound
 	}
@@ -334,8 +358,15 @@ func (r itemRepo) DeleteAlias(ctx context.Context, ref product.ItemRef, normaliz
 	if source != "manual" {
 		return product.ErrAliasNotManual
 	}
-	if _, err := r.q.Exec(ctx, `DELETE FROM food_aliases WHERE id = $1`, aliasID); err != nil {
+	tag, err := tx.Exec(ctx, `DELETE FROM food_aliases WHERE id = $1`, aliasID)
+	if err != nil {
 		return fmt.Errorf("pgstore: 刪除別名: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return product.ErrAliasNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("pgstore: 提交刪除別名交易: %w", err)
 	}
 	return nil
 }

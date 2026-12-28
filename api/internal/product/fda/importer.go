@@ -185,9 +185,18 @@ func parseZipFile(path, sum string) (FileResult, error) {
 	}
 	defer rc.Close()
 
-	foods, warnings, err := Parse(rc)
+	// 限制單一解壓 CSV 的大小上限（256 MiB），防範異常壓縮炸彈耗盡記憶體
+	const maxZipCSVBytes = 256 << 20
+	if csvFiles[0].UncompressedSize64 > maxZipCSVBytes {
+		return FileResult{}, fmt.Errorf("fda: ZIP 內的 %s 超過大小上限（%d 位元組）", csvFiles[0].Name, maxZipCSVBytes)
+	}
+	limited := &io.LimitedReader{R: rc, N: maxZipCSVBytes + 1}
+	foods, warnings, err := Parse(limited)
 	if err != nil {
 		return FileResult{}, err
+	}
+	if limited.N == 0 {
+		return FileResult{}, fmt.Errorf("fda: ZIP 內的 %s 超過大小上限（%d 位元組）", csvFiles[0].Name, maxZipCSVBytes)
 	}
 	return FileResult{
 		SHA256:   sum,
