@@ -9,12 +9,128 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/oapi-codegen/runtime"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
+
+// Defines values for CreateDiaryEntryRequestMealType.
+const (
+	CreateDiaryEntryRequestMealTypeBreakfast   CreateDiaryEntryRequestMealType = "breakfast"
+	CreateDiaryEntryRequestMealTypeDinner      CreateDiaryEntryRequestMealType = "dinner"
+	CreateDiaryEntryRequestMealTypeLunch       CreateDiaryEntryRequestMealType = "lunch"
+	CreateDiaryEntryRequestMealTypeSnack       CreateDiaryEntryRequestMealType = "snack"
+	CreateDiaryEntryRequestMealTypeUnspecified CreateDiaryEntryRequestMealType = "unspecified"
+)
+
+// Valid indicates whether the value is a known member of the CreateDiaryEntryRequestMealType enum.
+func (e CreateDiaryEntryRequestMealType) Valid() bool {
+	switch e {
+	case CreateDiaryEntryRequestMealTypeBreakfast:
+		return true
+	case CreateDiaryEntryRequestMealTypeDinner:
+		return true
+	case CreateDiaryEntryRequestMealTypeLunch:
+		return true
+	case CreateDiaryEntryRequestMealTypeSnack:
+		return true
+	case CreateDiaryEntryRequestMealTypeUnspecified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateDiaryItemInputItemKind.
+const (
+	CreateDiaryItemInputItemKindFood    CreateDiaryItemInputItemKind = "food"
+	CreateDiaryItemInputItemKindProduct CreateDiaryItemInputItemKind = "product"
+)
+
+// Valid indicates whether the value is a known member of the CreateDiaryItemInputItemKind enum.
+func (e CreateDiaryItemInputItemKind) Valid() bool {
+	switch e {
+	case CreateDiaryItemInputItemKindFood:
+		return true
+	case CreateDiaryItemInputItemKindProduct:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DiaryEntryMealType.
+const (
+	DiaryEntryMealTypeBreakfast   DiaryEntryMealType = "breakfast"
+	DiaryEntryMealTypeDinner      DiaryEntryMealType = "dinner"
+	DiaryEntryMealTypeLunch       DiaryEntryMealType = "lunch"
+	DiaryEntryMealTypeSnack       DiaryEntryMealType = "snack"
+	DiaryEntryMealTypeUnspecified DiaryEntryMealType = "unspecified"
+)
+
+// Valid indicates whether the value is a known member of the DiaryEntryMealType enum.
+func (e DiaryEntryMealType) Valid() bool {
+	switch e {
+	case DiaryEntryMealTypeBreakfast:
+		return true
+	case DiaryEntryMealTypeDinner:
+		return true
+	case DiaryEntryMealTypeLunch:
+		return true
+	case DiaryEntryMealTypeSnack:
+		return true
+	case DiaryEntryMealTypeUnspecified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DiaryEntryItemItemKind.
+const (
+	DiaryEntryItemItemKindFood    DiaryEntryItemItemKind = "food"
+	DiaryEntryItemItemKindProduct DiaryEntryItemItemKind = "product"
+)
+
+// Valid indicates whether the value is a known member of the DiaryEntryItemItemKind enum.
+func (e DiaryEntryItemItemKind) Valid() bool {
+	switch e {
+	case DiaryEntryItemItemKindFood:
+		return true
+	case DiaryEntryItemItemKindProduct:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobStatus.
+const (
+	Failed    JobStatus = "failed"
+	Queued    JobStatus = "queued"
+	Running   JobStatus = "running"
+	Succeeded JobStatus = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the JobStatus enum.
+func (e JobStatus) Valid() bool {
+	switch e {
+	case Failed:
+		return true
+	case Queued:
+		return true
+	case Running:
+		return true
+	case Succeeded:
+		return true
+	default:
+		return false
+	}
+}
 
 // Defines values for NutritionFactsBasis.
 const (
@@ -52,8 +168,97 @@ func (e ProductContentUnit) Valid() bool {
 	}
 }
 
+// AuthUser defines model for AuthUser.
+type AuthUser struct {
+	DisplayName string             `json:"display_name"`
+	Id          openapi_types.UUID `json:"id"`
+	Username    string             `json:"username"`
+}
+
+// CreateDiaryEntryRequest defines model for CreateDiaryEntryRequest.
+type CreateDiaryEntryRequest struct {
+	EatenAt            *time.Time                       `json:"eaten_at,omitempty"`
+	Items              []CreateDiaryItemInput           `json:"items"`
+	JobId              *openapi_types.UUID              `json:"job_id,omitempty"`
+	MealType           *CreateDiaryEntryRequestMealType `json:"meal_type,omitempty"`
+	Note               *string                          `json:"note,omitempty"`
+	RawRecognitionJson *map[string]interface{}          `json:"raw_recognition_json,omitempty"`
+}
+
+// CreateDiaryEntryRequestMealType defines model for CreateDiaryEntryRequest.MealType.
+type CreateDiaryEntryRequestMealType string
+
+// CreateDiaryItemInput defines model for CreateDiaryItemInput.
+type CreateDiaryItemInput struct {
+	// ConfirmedGrams 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	ConfirmedGrams Decimal                       `json:"confirmed_grams"`
+	DisplayName    string                        `json:"display_name"`
+	ItemId         *openapi_types.UUID           `json:"item_id,omitempty"`
+	ItemKind       *CreateDiaryItemInputItemKind `json:"item_kind,omitempty"`
+
+	// PredictedGrams 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	PredictedGrams *Decimal `json:"predicted_grams,omitempty"`
+}
+
+// CreateDiaryItemInputItemKind defines model for CreateDiaryItemInput.ItemKind.
+type CreateDiaryItemInputItemKind string
+
 // Decimal 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
 type Decimal = string
+
+// DiaryEntry defines model for DiaryEntry.
+type DiaryEntry struct {
+	CreatedAt time.Time           `json:"created_at"`
+	EatenAt   time.Time           `json:"eaten_at"`
+	Id        openapi_types.UUID  `json:"id"`
+	Items     []DiaryEntryItem    `json:"items"`
+	JobId     *openapi_types.UUID `json:"job_id,omitempty"`
+	MealType  DiaryEntryMealType  `json:"meal_type"`
+	Note      *string             `json:"note,omitempty"`
+}
+
+// DiaryEntryMealType defines model for DiaryEntry.MealType.
+type DiaryEntryMealType string
+
+// DiaryEntryItem defines model for DiaryEntryItem.
+type DiaryEntryItem struct {
+	// CarbohydrateG 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	CarbohydrateG *Decimal `json:"carbohydrate_g,omitempty"`
+
+	// ConfirmedGrams 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	ConfirmedGrams Decimal `json:"confirmed_grams"`
+	DisplayName    string  `json:"display_name"`
+
+	// EnergyKcal 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	EnergyKcal *Decimal `json:"energy_kcal,omitempty"`
+
+	// FatG 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	FatG     *Decimal                `json:"fat_g,omitempty"`
+	Id       openapi_types.UUID      `json:"id"`
+	ItemId   *openapi_types.UUID     `json:"item_id,omitempty"`
+	ItemKind *DiaryEntryItemItemKind `json:"item_kind,omitempty"`
+
+	// PredictedGrams 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	PredictedGrams *Decimal `json:"predicted_grams,omitempty"`
+
+	// ProteinG 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	ProteinG *Decimal `json:"protein_g,omitempty"`
+
+	// SaturatedFatG 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	SaturatedFatG *Decimal `json:"saturated_fat_g,omitempty"`
+
+	// SodiumMg 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	SodiumMg *Decimal `json:"sodium_mg,omitempty"`
+
+	// SugarG 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	SugarG *Decimal `json:"sugar_g,omitempty"`
+
+	// TransFatG 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	TransFatG *Decimal `json:"trans_fat_g,omitempty"`
+}
+
+// DiaryEntryItemItemKind defines model for DiaryEntryItem.ItemKind.
+type DiaryEntryItemItemKind string
 
 // Error defines model for Error.
 type Error struct {
@@ -115,6 +320,33 @@ type InvoiceParseRequest struct {
 
 	// Right 右碼原始字串（以 ** 開頭）；只有左碼時傳空字串
 	Right string `json:"right"`
+}
+
+// Job defines model for Job.
+type Job struct {
+	CreatedAt time.Time               `json:"created_at"`
+	Error     *string                 `json:"error,omitempty"`
+	Id        openapi_types.UUID      `json:"id"`
+	Kind      string                  `json:"kind"`
+	Result    *map[string]interface{} `json:"result,omitempty"`
+	Status    JobStatus               `json:"status"`
+	UpdatedAt time.Time               `json:"updated_at"`
+}
+
+// JobStatus defines model for Job.Status.
+type JobStatus string
+
+// LoginRequest defines model for LoginRequest.
+type LoginRequest struct {
+	Password string `json:"password"`
+	Username string `json:"username"`
+}
+
+// LoginResponse defines model for LoginResponse.
+type LoginResponse struct {
+	// Token Bearer Token，須放進後續請求的 Authorization 標頭
+	Token string   `json:"token"`
+	User  AuthUser `json:"user"`
 }
 
 // NutritionFacts defines model for NutritionFacts.
@@ -191,6 +423,15 @@ type ProductNotFoundError struct {
 	Message string `json:"message"`
 }
 
+// RecognizeFoodRequest defines model for RecognizeFoodRequest.
+type RecognizeFoodRequest struct {
+	// Hint 選填：使用者補充線索，用於 RAG 候選檢索
+	Hint *string `json:"hint,omitempty"`
+
+	// ImageBase64 食物照片的 JPEG base64 編碼
+	ImageBase64 string `json:"image_base64"`
+}
+
 // SignedDecimal 可為負的十進位數字字串（發票的折扣品項單價為負）
 type SignedDecimal = string
 
@@ -200,20 +441,65 @@ type DbUnavailable = Error
 // Internal defines model for Internal.
 type Internal = Error
 
+// Unauthorized defines model for Unauthorized.
+type Unauthorized = Error
+
+// ListDiaryEntriesParams defines parameters for ListDiaryEntries.
+type ListDiaryEntriesParams struct {
+	// From 起始時間（含），ISO 8601
+	From *time.Time `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 結束時間（不含），ISO 8601
+	To *time.Time `form:"to,omitempty" json:"to,omitempty"`
+
+	// Limit 回傳筆數上限（1–200，預設 50）
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// LoginJSONRequestBody defines body for Login for application/json ContentType.
+type LoginJSONRequestBody = LoginRequest
+
+// CreateDiaryEntryJSONRequestBody defines body for CreateDiaryEntry for application/json ContentType.
+type CreateDiaryEntryJSONRequestBody = CreateDiaryEntryRequest
+
 // ParseInvoiceJSONRequestBody defines body for ParseInvoice for application/json ContentType.
 type ParseInvoiceJSONRequestBody = InvoiceParseRequest
 
+// RecognizeFoodJSONRequestBody defines body for RecognizeFood for application/json ContentType.
+type RecognizeFoodJSONRequestBody = RecognizeFoodRequest
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// Login 使用者登入並取得 Bearer Token
+	// (POST /auth/login)
+	Login(w http.ResponseWriter, r *http.Request)
+	// Logout 登出並撤銷目前的 Bearer Token
+	// (POST /auth/logout)
+	Logout(w http.ResponseWriter, r *http.Request)
+	// GetCurrentUser 取得目前登入者資訊
+	// (GET /auth/me)
+	GetCurrentUser(w http.ResponseWriter, r *http.Request)
+	// ListDiaryEntries 查詢目前登入者的飲食紀錄列表
+	// (GET /diary/entries)
+	ListDiaryEntries(w http.ResponseWriter, r *http.Request, params ListDiaryEntriesParams)
+	// CreateDiaryEntry 確認修正並建立飲食紀錄
+	// (POST /diary/entries)
+	CreateDiaryEntry(w http.ResponseWriter, r *http.Request)
 	// GetHealth 健康檢查
 	// (GET /healthz)
 	GetHealth(w http.ResponseWriter, r *http.Request)
 	// ParseInvoice 解析電子發票的左右兩個 QR
 	// (POST /invoices/parse)
 	ParseInvoice(w http.ResponseWriter, r *http.Request)
+	// GetJob 查詢長時間任務狀態與結果
+	// (GET /jobs/{id})
+	GetJob(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// GetProductByBarcode 以條碼查詢產品
 	// (GET /products/by-barcode/{code})
 	GetProductByBarcode(w http.ResponseWriter, r *http.Request, code string)
+	// RecognizeFood 提交食物照片進行非同步辨識（模組四）
+	// (POST /recognition/food)
+	RecognizeFood(w http.ResponseWriter, r *http.Request)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -224,6 +510,121 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// Login operation middleware
+func (siw *ServerInterfaceWrapper) Login(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.Login(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// Logout operation middleware
+func (siw *ServerInterfaceWrapper) Logout(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.Logout(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCurrentUser operation middleware
+func (siw *ServerInterfaceWrapper) GetCurrentUser(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCurrentUser(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListDiaryEntries operation middleware
+func (siw *ServerInterfaceWrapper) ListDiaryEntries(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListDiaryEntriesParams
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListDiaryEntries(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateDiaryEntry operation middleware
+func (siw *ServerInterfaceWrapper) CreateDiaryEntry(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateDiaryEntry(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetHealth operation middleware
 func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Request) {
@@ -253,6 +654,32 @@ func (siw *ServerInterfaceWrapper) ParseInvoice(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// GetJob operation middleware
+func (siw *ServerInterfaceWrapper) GetJob(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetJob(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetProductByBarcode operation middleware
 func (siw *ServerInterfaceWrapper) GetProductByBarcode(w http.ResponseWriter, r *http.Request) {
 
@@ -270,6 +697,20 @@ func (siw *ServerInterfaceWrapper) GetProductByBarcode(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetProductByBarcode(w, r, code)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RecognizeFood operation middleware
+func (siw *ServerInterfaceWrapper) RecognizeFood(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RecognizeFood(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -402,6 +843,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/healthz", wrapper.GetHealth)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/products/by-barcode/{code}", wrapper.GetProductByBarcode)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/invoices/parse", wrapper.ParseInvoice)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/login", wrapper.Login)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/logout", wrapper.Logout)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/auth/me", wrapper.GetCurrentUser)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/recognition/food", wrapper.RecognizeFood)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/jobs/{id}", wrapper.GetJob)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/diary/entries", wrapper.ListDiaryEntries)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/diary/entries", wrapper.CreateDiaryEntry)
 
 	return m
 }
@@ -409,6 +857,390 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 type DbUnavailableJSONResponse Error
 
 type InternalJSONResponse Error
+
+type UnauthorizedJSONResponse Error
+
+type LoginRequestObject struct {
+	Body *LoginJSONRequestBody
+}
+
+type LoginResponseObject interface {
+	VisitLoginResponse(w http.ResponseWriter) error
+}
+
+type Login200JSONResponse LoginResponse
+
+func (response Login200JSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Login400JSONResponse Error
+
+func (response Login400JSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Login401JSONResponse Error
+
+func (response Login401JSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Login429JSONResponse Error
+
+func (response Login429JSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Login500JSONResponse struct{ InternalJSONResponse }
+
+func (response Login500JSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Login503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response Login503JSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LogoutRequestObject struct {
+}
+
+type LogoutResponseObject interface {
+	VisitLogoutResponse(w http.ResponseWriter) error
+}
+
+type Logout204Response struct {
+}
+
+func (response Logout204Response) VisitLogoutResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type Logout401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response Logout401JSONResponse) VisitLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Logout500JSONResponse struct{ InternalJSONResponse }
+
+func (response Logout500JSONResponse) VisitLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Logout503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response Logout503JSONResponse) VisitLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCurrentUserRequestObject struct {
+}
+
+type GetCurrentUserResponseObject interface {
+	VisitGetCurrentUserResponse(w http.ResponseWriter) error
+}
+
+type GetCurrentUser200JSONResponse AuthUser
+
+func (response GetCurrentUser200JSONResponse) VisitGetCurrentUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCurrentUser401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetCurrentUser401JSONResponse) VisitGetCurrentUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCurrentUser500JSONResponse struct{ InternalJSONResponse }
+
+func (response GetCurrentUser500JSONResponse) VisitGetCurrentUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCurrentUser503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response GetCurrentUser503JSONResponse) VisitGetCurrentUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListDiaryEntriesRequestObject struct {
+	Params ListDiaryEntriesParams
+}
+
+type ListDiaryEntriesResponseObject interface {
+	VisitListDiaryEntriesResponse(w http.ResponseWriter) error
+}
+
+type ListDiaryEntries200JSONResponse []DiaryEntry
+
+func (response ListDiaryEntries200JSONResponse) VisitListDiaryEntriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListDiaryEntries400JSONResponse Error
+
+func (response ListDiaryEntries400JSONResponse) VisitListDiaryEntriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListDiaryEntries401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListDiaryEntries401JSONResponse) VisitListDiaryEntriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListDiaryEntries500JSONResponse struct{ InternalJSONResponse }
+
+func (response ListDiaryEntries500JSONResponse) VisitListDiaryEntriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListDiaryEntries503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response ListDiaryEntries503JSONResponse) VisitListDiaryEntriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateDiaryEntryRequestObject struct {
+	Body *CreateDiaryEntryJSONRequestBody
+}
+
+type CreateDiaryEntryResponseObject interface {
+	VisitCreateDiaryEntryResponse(w http.ResponseWriter) error
+}
+
+type CreateDiaryEntry201JSONResponse DiaryEntry
+
+func (response CreateDiaryEntry201JSONResponse) VisitCreateDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateDiaryEntry400JSONResponse Error
+
+func (response CreateDiaryEntry400JSONResponse) VisitCreateDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateDiaryEntry401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CreateDiaryEntry401JSONResponse) VisitCreateDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateDiaryEntry413JSONResponse Error
+
+func (response CreateDiaryEntry413JSONResponse) VisitCreateDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateDiaryEntry500JSONResponse struct{ InternalJSONResponse }
+
+func (response CreateDiaryEntry500JSONResponse) VisitCreateDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateDiaryEntry503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response CreateDiaryEntry503JSONResponse) VisitCreateDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type GetHealthRequestObject struct {
 }
@@ -506,6 +1338,98 @@ func (response ParseInvoice501JSONResponse) VisitParseInvoiceResponse(w http.Res
 	return err
 }
 
+type GetJobRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type GetJobResponseObject interface {
+	VisitGetJobResponse(w http.ResponseWriter) error
+}
+
+type GetJob200JSONResponse Job
+
+func (response GetJob200JSONResponse) VisitGetJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJob400JSONResponse Error
+
+func (response GetJob400JSONResponse) VisitGetJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJob401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetJob401JSONResponse) VisitGetJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJob404JSONResponse Error
+
+func (response GetJob404JSONResponse) VisitGetJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJob500JSONResponse struct{ InternalJSONResponse }
+
+func (response GetJob500JSONResponse) VisitGetJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetJob503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response GetJob503JSONResponse) VisitGetJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetProductByBarcodeRequestObject struct {
 	Code string `json:"code"`
 }
@@ -584,17 +1508,144 @@ func (response GetProductByBarcode503JSONResponse) VisitGetProductByBarcodeRespo
 	return err
 }
 
+type RecognizeFoodRequestObject struct {
+	Body *RecognizeFoodJSONRequestBody
+}
+
+type RecognizeFoodResponseObject interface {
+	VisitRecognizeFoodResponse(w http.ResponseWriter) error
+}
+
+type RecognizeFood202JSONResponse Job
+
+func (response RecognizeFood202JSONResponse) VisitRecognizeFoodResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecognizeFood400JSONResponse Error
+
+func (response RecognizeFood400JSONResponse) VisitRecognizeFoodResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecognizeFood401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RecognizeFood401JSONResponse) VisitRecognizeFoodResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecognizeFood413JSONResponse Error
+
+func (response RecognizeFood413JSONResponse) VisitRecognizeFoodResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecognizeFood429JSONResponse Error
+
+func (response RecognizeFood429JSONResponse) VisitRecognizeFoodResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecognizeFood500JSONResponse struct{ InternalJSONResponse }
+
+func (response RecognizeFood500JSONResponse) VisitRecognizeFoodResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecognizeFood503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response RecognizeFood503JSONResponse) VisitRecognizeFoodResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// Login 使用者登入並取得 Bearer Token
+	// (POST /auth/login)
+	Login(ctx context.Context, request LoginRequestObject) (LoginResponseObject, error)
+	// Logout 登出並撤銷目前的 Bearer Token
+	// (POST /auth/logout)
+	Logout(ctx context.Context, request LogoutRequestObject) (LogoutResponseObject, error)
+	// GetCurrentUser 取得目前登入者資訊
+	// (GET /auth/me)
+	GetCurrentUser(ctx context.Context, request GetCurrentUserRequestObject) (GetCurrentUserResponseObject, error)
+	// ListDiaryEntries 查詢目前登入者的飲食紀錄列表
+	// (GET /diary/entries)
+	ListDiaryEntries(ctx context.Context, request ListDiaryEntriesRequestObject) (ListDiaryEntriesResponseObject, error)
+	// CreateDiaryEntry 確認修正並建立飲食紀錄
+	// (POST /diary/entries)
+	CreateDiaryEntry(ctx context.Context, request CreateDiaryEntryRequestObject) (CreateDiaryEntryResponseObject, error)
 	// GetHealth 健康檢查
 	// (GET /healthz)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
 	// ParseInvoice 解析電子發票的左右兩個 QR
 	// (POST /invoices/parse)
 	ParseInvoice(ctx context.Context, request ParseInvoiceRequestObject) (ParseInvoiceResponseObject, error)
+	// GetJob 查詢長時間任務狀態與結果
+	// (GET /jobs/{id})
+	GetJob(ctx context.Context, request GetJobRequestObject) (GetJobResponseObject, error)
 	// GetProductByBarcode 以條碼查詢產品
 	// (GET /products/by-barcode/{code})
 	GetProductByBarcode(ctx context.Context, request GetProductByBarcodeRequestObject) (GetProductByBarcodeResponseObject, error)
+	// RecognizeFood 提交食物照片進行非同步辨識（模組四）
+	// (POST /recognition/food)
+	RecognizeFood(ctx context.Context, request RecognizeFoodRequestObject) (RecognizeFoodResponseObject, error)
 }
 
 type StrictHandlerFunc func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error)
@@ -634,6 +1685,142 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// Login operation middleware
+func (sh *strictHandler) Login(w http.ResponseWriter, r *http.Request) {
+	var request LoginRequestObject
+
+	var body LoginJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.Login(ctx, request.(LoginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "Login")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(LoginResponseObject); ok {
+		if err := validResponse.VisitLoginResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// Logout operation middleware
+func (sh *strictHandler) Logout(w http.ResponseWriter, r *http.Request) {
+	var request LogoutRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.Logout(ctx, request.(LogoutRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "Logout")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(LogoutResponseObject); ok {
+		if err := validResponse.VisitLogoutResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCurrentUser operation middleware
+func (sh *strictHandler) GetCurrentUser(w http.ResponseWriter, r *http.Request) {
+	var request GetCurrentUserRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetCurrentUser(ctx, request.(GetCurrentUserRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCurrentUser")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCurrentUserResponseObject); ok {
+		if err := validResponse.VisitGetCurrentUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListDiaryEntries operation middleware
+func (sh *strictHandler) ListDiaryEntries(w http.ResponseWriter, r *http.Request, params ListDiaryEntriesParams) {
+	var request ListDiaryEntriesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListDiaryEntries(ctx, request.(ListDiaryEntriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListDiaryEntries")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListDiaryEntriesResponseObject); ok {
+		if err := validResponse.VisitListDiaryEntriesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateDiaryEntry operation middleware
+func (sh *strictHandler) CreateDiaryEntry(w http.ResponseWriter, r *http.Request) {
+	var request CreateDiaryEntryRequestObject
+
+	var body CreateDiaryEntryJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateDiaryEntry(ctx, request.(CreateDiaryEntryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateDiaryEntry")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateDiaryEntryResponseObject); ok {
+		if err := validResponse.VisitCreateDiaryEntryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // GetHealth operation middleware
@@ -691,6 +1878,32 @@ func (sh *strictHandler) ParseInvoice(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// GetJob operation middleware
+func (sh *strictHandler) GetJob(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request GetJobRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetJob(ctx, request.(GetJobRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetJob")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetJobResponseObject); ok {
+		if err := validResponse.VisitGetJobResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetProductByBarcode operation middleware
 func (sh *strictHandler) GetProductByBarcode(w http.ResponseWriter, r *http.Request, code string) {
 	var request GetProductByBarcodeRequestObject
@@ -710,6 +1923,37 @@ func (sh *strictHandler) GetProductByBarcode(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetProductByBarcodeResponseObject); ok {
 		if err := validResponse.VisitGetProductByBarcodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RecognizeFood operation middleware
+func (sh *strictHandler) RecognizeFood(w http.ResponseWriter, r *http.Request) {
+	var request RecognizeFoodRequestObject
+
+	var body RecognizeFoodJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RecognizeFood(ctx, request.(RecognizeFoodRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RecognizeFood")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RecognizeFoodResponseObject); ok {
+		if err := validResponse.VisitRecognizeFoodResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -1,7 +1,9 @@
 package appapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,9 +11,17 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"google.golang.org/grpc"
+
+	dietaiv1 "github.com/your-org/diet-app/api/gen/proto/dietai/v1"
+	"github.com/your-org/diet-app/api/internal/auth"
 	"github.com/your-org/diet-app/api/internal/barcode"
+	"github.com/your-org/diet-app/api/internal/diary"
+	"github.com/your-org/diet-app/api/internal/job"
 	"github.com/your-org/diet-app/api/internal/product"
+	"github.com/your-org/diet-app/api/internal/recognition"
 )
 
 type fakeFinder struct{ err error }
@@ -30,6 +40,63 @@ func (f fakeFinder) ByGTIN(_ context.Context, gtin string) (product.Product, err
 			Basis: product.BasisPerServing, EnergyKcal: "156", ProteinG: "2.1", FatG: "9", SaturatedFatG: "3",
 			TransFatG: "0", CarbohydrateG: "15.9", SugarG: "0.6", SodiumMg: "150",
 		}},
+	}, nil
+}
+
+type fakeAuth struct {
+	users  map[string]auth.User
+	tokens map[string]auth.User
+}
+
+func newFakeAuth() *fakeAuth {
+	u1 := auth.User{ID: "11111111-1111-4111-8111-111111111111", Username: "alice", DisplayName: "Alice"}
+	u2 := auth.User{ID: "22222222-2222-4222-8222-222222222222", Username: "bob", DisplayName: "Bob"}
+	return &fakeAuth{
+		users:  map[string]auth.User{"alice": u1, "bob": u2},
+		tokens: map[string]auth.User{"tok-alice": u1, "tok-bob": u2},
+	}
+}
+
+func (f *fakeAuth) Login(_ context.Context, username, password string) (auth.User, string, error) {
+	u, ok := f.users[username]
+	if !ok || password != "valid-password-123" {
+		return auth.User{}, "", auth.ErrInvalidCredentials
+	}
+	tok := "tok-" + username
+	f.tokens[tok] = u
+	return u, tok, nil
+}
+
+func (f *fakeAuth) Authenticate(_ context.Context, token string) (auth.User, error) {
+	u, ok := f.tokens[token]
+	if !ok {
+		return auth.User{}, auth.ErrUnauthenticated
+	}
+	return u, nil
+}
+
+func (f *fakeAuth) Logout(_ context.Context, token string) error {
+	delete(f.tokens, token)
+	return nil
+}
+
+type fakeRecognitionClient struct{}
+
+func (fakeRecognitionClient) RecognizeFood(_ context.Context, _ *dietaiv1.RecognizeFoodRequest, _ ...grpc.CallOption) (*dietaiv1.RecognizeFoodResponse, error) {
+	return &dietaiv1.RecognizeFoodResponse{
+		Model:         "fake/v1",
+		PromptVersion: "food-rag-v1",
+		SampleCount:   3,
+		Items: []*dietaiv1.GroundedFoodItem{
+			{
+				DetectedName:      "糙米飯",
+				MatchedKind:       "food",
+				MatchedId:         "00000000-0000-4000-9000-000000000001",
+				MatchedName:       "糙米飯",
+				RawEstimatedGrams: "180",
+				CalibratedGrams:   "200",
+			},
+		},
 	}, nil
 }
 
@@ -58,13 +125,45 @@ func get(t *testing.T, srv *httptest.Server, path string) (int, map[string]any) 
 	return resp.StatusCode, body
 }
 
+func doJSON(t *testing.T, srv *httptest.Server, method, path, token string, payload any) (int, []byte) {
+	t.Helper()
+	var body io.Reader
+	if payload != nil {
+		b, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, srv.URL+path, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, raw
+}
+
 func TestGetProductByBarcode(t *testing.T) {
 	srv := newServer(t, barcode.NewService(fakeFinder{}))
 	tests := []struct {
 		name, code string
 		status     int
-		wantCode   string // 錯誤代碼；200 時為空
-		wantGTIN   string // 404 時的 gtin
+		wantCode   string
+		wantGTIN   string
 	}{
 		{"UPC-A", "036000291452", 200, "", ""},
 		{"同一條碼的 EAN-13 寫法", "0036000291452", 200, "", ""},
@@ -93,7 +192,6 @@ func TestGetProductByBarcode(t *testing.T) {
 					t.Errorf("沒有品牌時應省略 brand：%v", body)
 				}
 				n := body["nutrition"].([]any)[0].(map[string]any)
-				// 數值必須是字串，不是 JSON 數字
 				if n["protein_g"] != "2.1" || n["basis"] != "per_serving" {
 					t.Errorf("營養標示 = %v", n)
 				}
@@ -131,7 +229,174 @@ func TestHealthAndInvoice(t *testing.T) {
 	}
 }
 
-// endlessJSON 產生一個不會結束的 JSON 字串本文（`{"left":"aaaa…`），並記錄被讀了多少位元組。
+func TestModule4AuthRecognitionJobAndDiaryFlow(t *testing.T) {
+	riceID := "00000000-0000-4000-9000-000000000001"
+	memItems, err := product.NewMemoryItems(product.Item{
+		Ref:          product.ItemRef{Kind: product.KindFood, ID: riceID},
+		Name:         "糙米飯",
+		Unit:         "g",
+		Per100Source: product.SourceFDA,
+		Per100: product.Per100{
+			EnergyKcal:    "176",
+			ProteinG:      "3.8",
+			FatG:          "1.2",
+			SaturatedFatG: "0.3",
+			CarbohydrateG: "37.2",
+			SugarG:        "0.4",
+			SodiumMg:      "3",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authSvc := newFakeAuth()
+	jobSvc := job.NewService(job.NewMemoryStore())
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = jobSvc.Shutdown(ctx)
+	})
+	diarySvc := diary.NewService(diary.NewMemoryStore(), product.NewItemService(memItems))
+	recSvc := recognition.NewService(jobSvc, fakeRecognitionClient{})
+
+	mux := http.NewServeMux()
+	Register(mux, Options{
+		Auth:        authSvc,
+		Jobs:        jobSvc,
+		Recognition: recSvc,
+		Diary:       diarySvc,
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	// 1. 未登入呼叫受保護端點一律 401
+	for _, ep := range [][2]string{
+		{http.MethodGet, "/auth/me"},
+		{http.MethodPost, "/recognition/food"},
+		{http.MethodGet, "/jobs/11111111-1111-4111-8111-111111111111"},
+		{http.MethodGet, "/diary/entries"},
+		{http.MethodPost, "/diary/entries"},
+	} {
+		status, _ := doJSON(t, srv, ep[0], ep[1], "", map[string]any{})
+		if status != http.StatusUnauthorized {
+			t.Fatalf("%s %s 未登入狀態 = %d, want 401", ep[0], ep[1], status)
+		}
+	}
+
+	// 2. 登入失敗 → 401；成功 → 200 取得 token
+	status, _ := doJSON(t, srv, http.MethodPost, "/auth/login", "", map[string]any{
+		"username": "alice", "password": "wrong",
+	})
+	if status != http.StatusUnauthorized {
+		t.Fatalf("錯誤密碼狀態 = %d, want 401", status)
+	}
+	status, raw := doJSON(t, srv, http.MethodPost, "/auth/login", "", map[string]any{
+		"username": "alice", "password": "valid-password-123",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("登入狀態 = %d, body=%s", status, raw)
+	}
+	var loginResp struct {
+		Token string `json:"token"`
+		User  struct {
+			Username string `json:"username"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(raw, &loginResp); err != nil || loginResp.Token == "" || loginResp.User.Username != "alice" {
+		t.Fatalf("登入回應異常: %s", raw)
+	}
+
+	// 3. GET /auth/me
+	status, raw = doJSON(t, srv, http.MethodGet, "/auth/me", loginResp.Token, nil)
+	if status != http.StatusOK || !strings.Contains(string(raw), `"alice"`) {
+		t.Fatalf("/auth/me = %d %s", status, raw)
+	}
+
+	// 4. 提交食物照片辨識（202）→ 輪詢 GET /jobs/{id}（200）→ Bob 查詢 Alice 的任務得 404
+	jpegB64 := base64.StdEncoding.EncodeToString([]byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10})
+	status, raw = doJSON(t, srv, http.MethodPost, "/recognition/food", loginResp.Token, map[string]any{
+		"image_base64": jpegB64,
+		"hint":         "糙米飯",
+	})
+	if status != http.StatusAccepted {
+		t.Fatalf("POST /recognition/food = %d %s", status, raw)
+	}
+	var createdJob struct {
+		ID     string         `json:"id"`
+		Status string         `json:"status"`
+		Result map[string]any `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &createdJob); err != nil || createdJob.ID == "" {
+		t.Fatalf("解析任務失敗: %s", raw)
+	}
+
+	var polledJob struct {
+		ID     string         `json:"id"`
+		Status string         `json:"status"`
+		Result map[string]any `json:"result"`
+	}
+	for i := 0; i < 50; i++ {
+		status, raw = doJSON(t, srv, http.MethodGet, "/jobs/"+createdJob.ID, loginResp.Token, nil)
+		if status != http.StatusOK {
+			t.Fatalf("GET /jobs = %d %s", status, raw)
+		}
+		_ = json.Unmarshal(raw, &polledJob)
+		if polledJob.Status == "succeeded" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if polledJob.Status != "succeeded" || polledJob.Result == nil {
+		t.Fatalf("任務未完成: %s", raw)
+	}
+	// Bob 無法讀取 Alice 的任務（防 IDOR）
+	status, _ = doJSON(t, srv, http.MethodGet, "/jobs/"+createdJob.ID, "tok-bob", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("跨使用者查任務應回 404，實際 %d", status)
+	}
+
+	// 5. 確認修正並建立飲食紀錄（201）→ Go 計算營養素
+	status, raw = doJSON(t, srv, http.MethodPost, "/diary/entries", loginResp.Token, map[string]any{
+		"meal_type": "lunch",
+		"job_id":    createdJob.ID,
+		"items": []map[string]any{
+			{
+				"item_kind":       "food",
+				"item_id":         riceID,
+				"display_name":    "糙米飯",
+				"predicted_grams": "180",
+				"confirmed_grams": "150",
+			},
+		},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("POST /diary/entries = %d %s", status, raw)
+	}
+	if !strings.Contains(string(raw), `"energy_kcal":"264.00"`) {
+		t.Fatalf("Go 計算熱量應為 264.00，實際 %s", raw)
+	}
+
+	// 6. 查詢飲食紀錄：Alice 看得到 1 筆，Bob 看到 0 筆（多租戶隔離）
+	status, raw = doJSON(t, srv, http.MethodGet, "/diary/entries?limit=10", loginResp.Token, nil)
+	if status != http.StatusOK || !strings.Contains(string(raw), `"糙米飯"`) {
+		t.Fatalf("Alice GET /diary/entries = %d %s", status, raw)
+	}
+	status, raw = doJSON(t, srv, http.MethodGet, "/diary/entries", "tok-bob", nil)
+	if status != http.StatusOK || strings.TrimSpace(string(raw)) != "[]" {
+		t.Fatalf("Bob GET /diary/entries 應為 []，實際 %d %s", status, raw)
+	}
+
+	// 7. 登出（204）→ 舊 token 失效（401）
+	status, _ = doJSON(t, srv, http.MethodPost, "/auth/logout", loginResp.Token, nil)
+	if status != http.StatusNoContent {
+		t.Fatalf("POST /auth/logout = %d, want 204", status)
+	}
+	status, _ = doJSON(t, srv, http.MethodGet, "/auth/me", loginResp.Token, nil)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("登出後應回 401，實際 %d", status)
+	}
+}
+
 type endlessJSON struct {
 	read   int64
 	prefix string
@@ -147,7 +412,7 @@ func (e *endlessJSON) Read(p []byte) (int, error) {
 		}
 	}
 	e.read += int64(n)
-	if e.read > 4<<20 { // 安全閥：沒有上限時讀到 4 MiB 就結束，測試很快失敗
+	if e.read > 4<<20 {
 		return n, io.EOF
 	}
 	return n, nil
@@ -174,7 +439,6 @@ func TestRequestBodyLimit(t *testing.T) {
 		if got["code"] != "REQUEST_TOO_LARGE" {
 			t.Errorf("code = %v", got["code"])
 		}
-		// MaxBytesReader 讀到上限就停；多讀的部分只會是解碼器的一個緩衝區
 		if body.read > 2*MaxBodyBytes {
 			t.Errorf("讀了 %d 位元組，上限 %d", body.read, MaxBodyBytes)
 		}

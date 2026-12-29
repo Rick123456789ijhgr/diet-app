@@ -1,0 +1,152 @@
+package job
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+)
+
+func quietLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+const (
+	jobUserA = "11111111-1111-4111-8111-111111111111"
+	jobUserB = "22222222-2222-4222-8222-222222222222"
+)
+
+func waitTerminal(t *testing.T, svc *Service, id, userID string) Job {
+	t.Helper()
+	for i := 0; i < 600; i++ {
+		got, err := svc.GetForUser(context.Background(), id, userID)
+		if err == nil && (got.Status == StatusSucceeded || got.Status == StatusFailed) {
+			return got
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("等待任務 %s 結束逾時", id)
+	return Job{}
+}
+
+func TestServiceSubmitSucceededFailedAndUserIsolation(t *testing.T) {
+	store := NewMemoryStore()
+	svc := NewService(store, WithLogger(quietLogger()))
+
+	// 1. 成功案例＋跨使用者隔離
+	j, err := svc.Submit(context.Background(), jobUserA, "food_recognition", func(context.Context) (any, error) {
+		return map[string]string{"status": "ok"}, nil
+	})
+	if err != nil {
+		t.Fatalf("Submit 失敗: %v", err)
+	}
+	got := waitTerminal(t, svc, j.ID, jobUserA)
+	if got.Status != StatusSucceeded || len(got.Result) == 0 {
+		t.Fatalf("預期 succeeded 且含 result，實際 %+v", got)
+	}
+	if _, err := svc.GetForUser(context.Background(), j.ID, jobUserB); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("其他使用者查詢應回 ErrNotFound，實際 %v", err)
+	}
+
+	// 2. PublicError 保留安全訊息；內部錯誤遮蔽原文
+	jPub, err := svc.Submit(context.Background(), jobUserA, "food_recognition", func(context.Context) (any, error) {
+		return nil, &PublicError{Code: "VLM_UNAVAILABLE", Message: "外部模型未啟用"}
+	})
+	if err != nil {
+		t.Fatalf("Submit PublicError 失敗: %v", err)
+	}
+	gotPub := waitTerminal(t, svc, jPub.ID, jobUserA)
+	if gotPub.Status != StatusFailed || gotPub.Error != "外部模型未啟用" {
+		t.Fatalf("預期 PublicError 訊息，實際 %+v", gotPub)
+	}
+
+	jInt, err := svc.Submit(context.Background(), jobUserA, "food_recognition", func(context.Context) (any, error) {
+		return nil, errors.New("pq: secret password leaked")
+	})
+	if err != nil {
+		t.Fatalf("Submit internal error 失敗: %v", err)
+	}
+	gotInt := waitTerminal(t, svc, jInt.ID, jobUserA)
+	if gotInt.Status != StatusFailed || strings.Contains(gotInt.Error, "password") {
+		t.Fatalf("內部錯誤原文不可外洩至 jobs.error，實際 %q", gotInt.Error)
+	}
+}
+
+func TestServicePanicRecoveryAndTimeout(t *testing.T) {
+	svc := NewService(NewMemoryStore(), WithTaskTimeout(40*time.Millisecond), WithLogger(quietLogger()))
+
+	// Panic 復原且不外洩 panic 原文
+	jPanic, err := svc.Submit(context.Background(), jobUserA, "food_recognition", func(context.Context) (any, error) {
+		panic("sensitive memory dump")
+	})
+	if err != nil {
+		t.Fatalf("Submit panic 失敗: %v", err)
+	}
+	gotPanic := waitTerminal(t, svc, jPanic.ID, jobUserA)
+	if gotPanic.Status != StatusFailed || strings.Contains(gotPanic.Error, "sensitive") {
+		t.Fatalf("panic 原文不可外洩，實際 %+v", gotPanic)
+	}
+
+	// 任務逾時
+	jSlow, err := svc.Submit(context.Background(), jobUserA, "food_recognition", func(ctx context.Context) (any, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	if err != nil {
+		t.Fatalf("Submit slow 失敗: %v", err)
+	}
+	gotSlow := waitTerminal(t, svc, jSlow.ID, jobUserA)
+	if gotSlow.Status != StatusFailed || !strings.Contains(gotSlow.Error, "逾時") {
+		t.Fatalf("逾時任務應標記 failed 並提示逾時，實際 %+v", gotSlow)
+	}
+}
+
+func TestServiceConcurrencyLimitAndGracefulShutdown(t *testing.T) {
+	svc := NewService(NewMemoryStore(), WithMaxConcurrent(1), WithLogger(quietLogger()))
+	release := make(chan struct{})
+	started := make(chan struct{})
+
+	j1, err := svc.Submit(context.Background(), jobUserA, "food_recognition", func(context.Context) (any, error) {
+		close(started)
+		<-release
+		return map[string]bool{"ok": true}, nil
+	})
+	if err != nil {
+		t.Fatalf("Submit j1 失敗: %v", err)
+	}
+	<-started
+
+	// 第二筆超過併發上限須立刻回 ErrTooManyJobs
+	if _, err := svc.Submit(context.Background(), jobUserA, "food_recognition", func(context.Context) (any, error) {
+		return nil, nil
+	}); !errors.Is(err, ErrTooManyJobs) {
+		t.Fatalf("預期 ErrTooManyJobs，實際 %v", err)
+	}
+
+	// Shutdown 等待進行中任務完成並拒絕新任務
+	shutdownDone := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		shutdownDone <- svc.Shutdown(ctx)
+	}()
+	time.Sleep(15 * time.Millisecond)
+
+	if _, err := svc.Submit(context.Background(), jobUserA, "food_recognition", func(context.Context) (any, error) {
+		return nil, nil
+	}); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("Shutdown 期間預期 ErrShuttingDown，實際 %v", err)
+	}
+
+	close(release)
+	if err := <-shutdownDone; err != nil {
+		t.Fatalf("Shutdown 失敗: %v", err)
+	}
+	got, err := svc.GetForUser(context.Background(), j1.ID, jobUserA)
+	if err != nil || got.Status != StatusSucceeded {
+		t.Fatalf("Shutdown 後 j1 應已完成，實際 %+v err=%v", got, err)
+	}
+}
