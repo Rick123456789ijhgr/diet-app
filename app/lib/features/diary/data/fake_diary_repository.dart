@@ -1,55 +1,70 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import '../domain/diary_entry.dart';
 
-/// 模組四尚未提供 API 前使用的假資料儲存庫。
+/// 測試與離線預覽用的記憶體飲食紀錄儲存庫。
 class FakeDiaryRepository implements DiaryRepository {
-  const FakeDiaryRepository();
+  FakeDiaryRepository([List<DiaryEntry>? initial])
+    : _entries = List<DiaryEntry>.of(initial ?? _defaultEntries);
+
+  final List<DiaryEntry> _entries;
+
+  static final List<DiaryEntry> _defaultEntries = [
+    DiaryEntry(
+      id: 'demo-1',
+      eatenAt: DateTime(2026, 12, 29, 8, 15),
+      mealType: MealType.breakfast,
+      createdAt: DateTime(2026, 12, 29, 8, 16),
+      items: const [
+        DiaryEntryItem(
+          id: 'demo-item-1',
+          itemKind: 'product',
+          itemId: '00000000-0000-4000-8000-000000000001',
+          displayName: '無糖高纖豆漿',
+          confirmedGrams: '400',
+          energyKcal: '148.00',
+          proteinG: '16.00',
+          fatG: '6.80',
+          saturatedFatG: '1.00',
+          transFatG: '0.00',
+          carbohydrateG: '10.40',
+          sugarG: '2.08',
+          sodiumMg: '90.00',
+        ),
+      ],
+    ),
+  ];
 
   @override
-  Future<List<DiaryEntry>> fetchTodayEntries() async {
-    return const [
-      DiaryEntry(
-        id: 'demo-1',
-        mealLabel: '早餐 · Breakfast',
-        timeText: '08:15',
-        foodName: '無糖高纖豆漿',
-        portionText: '1 瓶（400 ml）',
-        energyKcal: '148',
-        proteinG: '16.0',
-        source: DiarySource.barcode,
-        confirmed: true,
-      ),
-      DiaryEntry(
-        id: 'demo-2',
-        mealLabel: '午餐 · Lunch',
-        timeText: '12:30',
-        foodName: '雞胸肉便當（示範）',
-        portionText: '1 份',
-        energyKcal: '620',
-        proteinG: '38.5',
-        source: DiarySource.photoEstimate,
-        confirmed: false,
-      ),
-      DiaryEntry(
-        id: 'demo-3',
-        mealLabel: '點心 · Snack',
-        timeText: '15:40',
-        foodName: '原味無糖優格',
-        portionText: '1 杯（180 g）',
-        energyKcal: '112',
-        proteinG: '7.2',
-        source: DiarySource.label,
-        confirmed: true,
-      ),
-    ];
+  Future<List<DiaryEntry>> listEntries({
+    DateTime? from,
+    DateTime? to,
+    int limit = 50,
+  }) async {
+    return List<DiaryEntry>.unmodifiable(_entries.take(limit));
+  }
+
+  @override
+  Future<DiaryEntry> createEntry(CreateDiaryEntryInput input) async {
+    final now = DateTime.now();
+    final created = DiaryEntry(
+      id: 'fake-${_entries.length + 1}',
+      eatenAt: input.eatenAt ?? now,
+      mealType: input.mealType,
+      note: input.note,
+      jobId: input.jobId,
+      createdAt: now,
+      items: [
+        for (var i = 0; i < input.items.length; i++)
+          DiaryEntryItem(
+            id: 'fake-item-${_entries.length + 1}-$i',
+            itemKind: input.items[i].itemKind,
+            itemId: input.items[i].itemId,
+            displayName: input.items[i].displayName,
+            predictedGrams: input.items[i].predictedGrams,
+            confirmedGrams: input.items[i].confirmedGrams,
+          ),
+      ],
+    );
+    _entries.insert(0, created);
+    return created;
   }
 }
-
-final diaryRepositoryProvider = Provider<DiaryRepository>(
-  (_) => const FakeDiaryRepository(),
-);
-
-final todayDiaryEntriesProvider = FutureProvider<List<DiaryEntry>>((ref) {
-  return ref.watch(diaryRepositoryProvider).fetchTodayEntries();
-});

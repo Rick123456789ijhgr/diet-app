@@ -84,7 +84,7 @@ void main() {
 
     await tester.tap(find.text('紀錄 · Diary'));
     await tester.pumpAndSettle();
-    expect(find.text('無糖高纖豆漿'), findsOneWidget);
+    expect(find.byKey(const Key('diary_login_prompt_card')), findsOneWidget);
 
     await tester.tap(find.text('總覽 · Insights'));
     await tester.pumpAndSettle();
