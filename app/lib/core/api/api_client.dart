@@ -4,24 +4,27 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../auth/auth_token_provider.dart';
 import 'api_config.dart';
 import 'api_exception.dart';
 
-/// 輕量 HTTP 包裝層，目前對應 `openapi/openapi.yaml` 的 `/healthz` 與
-/// `/products/by-barcode/{code}`。待 `openapi-generator` 接進 `Makefile` 後，
-/// 只需替換 `data/` 層即可，不影響 `domain/` 與畫面層。
+/// 輕量 HTTP 包裝層，對應 `openapi/openapi.yaml` 的 REST API。
+/// 待 `openapi-generator` 接進 `Makefile` 後，只需替換 `data/` 層即可，不影響 `domain/` 與畫面層。
 class ApiClient {
   ApiClient({
     required this.baseUrl,
     http.Client? httpClient,
-    this.timeout = const Duration(seconds: 8),
+    this.timeout = const Duration(seconds: 15),
+    String? Function()? tokenGetter,
   }) : _http = httpClient ?? http.Client(),
-       _ownsClient = httpClient == null;
+       _ownsClient = httpClient == null,
+       _tokenGetter = tokenGetter;
 
   final String baseUrl;
   final http.Client _http;
   final bool _ownsClient;
   final Duration timeout;
+  final String? Function()? _tokenGetter;
 
   /// 若由 ApiClient 自行建立底層 http.Client，釋放其連線資源。
   void close() {
@@ -30,13 +33,32 @@ class ApiClient {
     }
   }
 
-  Uri _buildUri(String path) {
+  Uri _buildUri(String path, {Map<String, String>? queryParameters}) {
     final base = Uri.parse(baseUrl);
     final basePath = base.path.endsWith('/')
         ? base.path.substring(0, base.path.length - 1)
         : base.path;
     final relPath = path.startsWith('/') ? path : '/$path';
-    return base.replace(path: '$basePath$relPath', query: null, fragment: null);
+    final cleanQuery = queryParameters == null || queryParameters.isEmpty
+        ? null
+        : queryParameters;
+    return base.replace(
+      path: '$basePath$relPath',
+      queryParameters: cleanQuery,
+      fragment: null,
+    );
+  }
+
+  Map<String, String> _headers({bool jsonBody = false}) {
+    final headers = <String, String>{'Accept': 'application/json'};
+    if (jsonBody) {
+      headers['Content-Type'] = 'application/json; charset=utf-8';
+    }
+    final token = _tokenGetter?.call();
+    if (token != null && token.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $token';
+    }
+    return headers;
   }
 
   /// 取得純文字回應（例如 `GET /healthz`）。
@@ -56,18 +78,38 @@ class ApiClient {
     throw _parseError(response);
   }
 
-  /// 取得 JSON 物件回應（例如 `GET /products/by-barcode/{code}`）。
-  Future<Map<String, dynamic>> getJson(String path) async {
+  /// 取得 JSON 物件回應（例如 `GET /products/by-barcode/{code}`、`GET /jobs/{id}`）。
+  Future<Map<String, dynamic>> getJson(
+    String path, {
+    Map<String, String>? queryParameters,
+  }) async {
     final response = await _send(
       () => _http.get(
-        _buildUri(path),
-        headers: const {'Accept': 'application/json'},
+        _buildUri(path, queryParameters: queryParameters),
+        headers: _headers(),
+      ),
+    );
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return _decodeJsonMap(response);
+    }
+    throw _parseError(response);
+  }
+
+  /// 取得 JSON 陣列回應（例如 `GET /diary/entries`）。
+  Future<List<dynamic>> getJsonList(
+    String path, {
+    Map<String, String>? queryParameters,
+  }) async {
+    final response = await _send(
+      () => _http.get(
+        _buildUri(path, queryParameters: queryParameters),
+        headers: _headers(),
       ),
     );
     if (response.statusCode >= 200 && response.statusCode < 300) {
       try {
         final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-        if (decoded is Map<String, dynamic>) {
+        if (decoded is List<dynamic>) {
           return decoded;
         }
       } on FormatException {
@@ -79,16 +121,70 @@ class ApiClient {
       }
       throw ApiException(
         code: 'INVALID_RESPONSE',
-        message: '伺服器回傳的 JSON 不是物件。',
+        message: '伺服器回傳的 JSON 不是陣列。',
         statusCode: response.statusCode,
       );
     }
     throw _parseError(response);
   }
 
-  Future<http.Response> _send(Future<http.Response> Function() request) async {
+  /// 送出 JSON 並取得 JSON 物件回應（例如 `POST /auth/login`、`POST /recognition/food`、`POST /diary/entries`）。
+  Future<Map<String, dynamic>> postJson(
+    String path,
+    Map<String, dynamic> body, {
+    Duration? requestTimeout,
+  }) async {
+    final response = await _send(
+      () => _http.post(
+        _buildUri(path),
+        headers: _headers(jsonBody: true),
+        body: jsonEncode(body),
+      ),
+      overrideTimeout: requestTimeout,
+    );
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return _decodeJsonMap(response);
+    }
+    throw _parseError(response);
+  }
+
+  /// 送出無回應本文的 POST 請求（例如 `POST /auth/logout` 回傳 204）。
+  Future<void> postNoContent(String path) async {
+    final response = await _send(
+      () => _http.post(_buildUri(path), headers: _headers()),
+    );
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return;
+    }
+    throw _parseError(response);
+  }
+
+  Map<String, dynamic> _decodeJsonMap(http.Response response) {
     try {
-      return await request().timeout(timeout);
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is Map<String, dynamic>) {
+        return decoded;
+      }
+    } on FormatException {
+      throw ApiException(
+        code: 'INVALID_RESPONSE',
+        message: '伺服器回傳非預期格式。',
+        statusCode: response.statusCode,
+      );
+    }
+    throw ApiException(
+      code: 'INVALID_RESPONSE',
+      message: '伺服器回傳的 JSON 不是物件。',
+      statusCode: response.statusCode,
+    );
+  }
+
+  Future<http.Response> _send(
+    Future<http.Response> Function() request, {
+    Duration? overrideTimeout,
+  }) async {
+    try {
+      return await request().timeout(overrideTimeout ?? timeout);
     } on TimeoutException {
       throw const ApiException(
         code: 'NETWORK_TIMEOUT',
@@ -148,5 +244,9 @@ final httpClientProvider = Provider<http.Client>((ref) {
 final apiClientProvider = Provider<ApiClient>((ref) {
   final baseUrl = ref.watch(apiBaseUrlProvider);
   final client = ref.watch(httpClientProvider);
-  return ApiClient(baseUrl: baseUrl, httpClient: client);
+  return ApiClient(
+    baseUrl: baseUrl,
+    httpClient: client,
+    tokenGetter: () => ref.read(authTokenProvider),
+  );
 });

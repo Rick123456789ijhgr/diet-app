@@ -1,7 +1,9 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../data/fake_diary_repository.dart';
+import '../../../core/auth/auth_state.dart';
+import '../../scan/presentation/food_recognition_page.dart';
+import '../data/http_diary_repository.dart';
 import '../domain/diary_entry.dart';
 
 class DiaryPage extends ConsumerWidget {
@@ -9,30 +11,168 @@ class DiaryPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final entriesAsync = ref.watch(todayDiaryEntriesProvider);
-    final colors = Theme.of(context).colorScheme;
+    final auth = ref.watch(authStateProvider);
+    final filter = ref.watch(diaryDateFilterProvider);
+    final entriesAsync = ref.watch(diaryEntriesProvider);
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('紀錄 · Diary')),
-      body: entriesAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('載入失敗：$err')),
-        data: (entries) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          children: [
-            _DemoNoticeBanner(
-              color: colors.secondaryContainer,
-              textColor: colors.onSecondaryContainer,
-              text: '示範資料 · 模組四（LLM 辨識與確認 API）尚未串接',
+      appBar: AppBar(
+        title: const Text('紀錄 · Diary'),
+        actions: [
+          if (auth.isAuthenticated)
+            IconButton(
+              tooltip: '重新整理 · Refresh',
+              onPressed: () => ref.invalidate(diaryEntriesProvider),
+              icon: const Icon(Icons.refresh),
             ),
-            const SizedBox(height: 16),
-            for (var i = 0; i < entries.length; i++) ...[
-              if (i > 0) const SizedBox(height: 12),
-              _DiaryEntryCard(entry: entries[i]),
-            ],
-          ],
-        ),
+        ],
       ),
+      floatingActionButton: auth.isAuthenticated
+          ? FloatingActionButton.extended(
+              key: const Key('diary_add_recognition_fab'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const FoodRecognitionPage(),
+                ),
+              ),
+              icon: const Icon(Icons.camera_alt_outlined),
+              label: const Text('拍照辨識 · Recognize'),
+            )
+          : null,
+      body: !auth.isAuthenticated
+          ? ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              children: [
+                Card(
+                  key: const Key('diary_login_prompt_card'),
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.lock_outline, color: colors.primary),
+                            const SizedBox(width: 8),
+                            Text(
+                              '登入以檢視飲食紀錄 · Sign In',
+                              style: theme.textTheme.titleMedium,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '飲食紀錄依使用者帳號隔離儲存。請先至「我的 · Profile」分頁登入後，即可查詢與新增紀錄。',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: SegmentedButton<DiaryDateFilter>(
+                      key: const Key('diary_date_filter'),
+                      segments: [
+                        for (final f in DiaryDateFilter.values)
+                          ButtonSegment<DiaryDateFilter>(
+                            value: f,
+                            label: Text(f.label),
+                          ),
+                      ],
+                      selected: {filter},
+                      onSelectionChanged: (selection) {
+                        ref
+                            .read(diaryDateFilterProvider.notifier)
+                            .select(selection.first);
+                      },
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: entriesAsync.when(
+                    loading: () =>
+                        const Center(child: CircularProgressIndicator()),
+                    error: (err, _) => Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('載入飲食紀錄失敗：$err', textAlign: TextAlign.center),
+                            const SizedBox(height: 12),
+                            FilledButton.tonal(
+                              onPressed: () =>
+                                  ref.invalidate(diaryEntriesProvider),
+                              child: const Text('重試 · Retry'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    data: (entries) {
+                      if (entries.isEmpty) {
+                        return ListView(
+                          padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+                          children: [
+                            Card(
+                              key: const Key('diary_empty_card'),
+                              child: Padding(
+                                padding: const EdgeInsets.all(20),
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      Icons.restaurant_menu_outlined,
+                                      size: 36,
+                                      color: colors.outline,
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      '尚無飲食紀錄 · No Entries Yet',
+                                      style: theme.textTheme.titleMedium,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      '點擊右下角「拍照辨識」開始記錄你的餐點。',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: colors.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+                      return RefreshIndicator(
+                        onRefresh: () =>
+                            ref.refresh(diaryEntriesProvider.future),
+                        child: ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
+                          itemCount: entries.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: 12),
+                          itemBuilder: (_, index) =>
+                              _DiaryEntryCard(entry: entries[index]),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }
@@ -41,6 +181,15 @@ class _DiaryEntryCard extends StatelessWidget {
   const _DiaryEntryCard({required this.entry});
 
   final DiaryEntry entry;
+
+  String _formatTime(DateTime dt) {
+    final local = dt.toLocal();
+    final m = local.month.toString().padLeft(2, '0');
+    final d = local.day.toString().padLeft(2, '0');
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return '$m/$d $hh:$mm';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -56,43 +205,45 @@ class _DiaryEntryCard extends StatelessWidget {
             Row(
               children: [
                 Text(
-                  '${entry.mealLabel} · ${entry.timeText}',
+                  '${entry.mealType.displayLabel} · ${_formatTime(entry.eatenAt)}',
                   style: theme.textTheme.labelMedium?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),
                 ),
                 const Spacer(),
-                _StatusBadge(confirmed: entry.confirmed),
+                if (entry.jobId != null && entry.jobId!.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.primaryContainer,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '影像辨識 · AI',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colors.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
               ],
-            ),
-            const SizedBox(height: 8),
-            Text(entry.foodName, style: theme.textTheme.titleMedium),
-            const SizedBox(height: 4),
-            Text(
-              '${entry.portionText} · 來源：${entry.source.displayLabel}',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
             ),
             const SizedBox(height: 10),
-            Row(
-              children: [
-                Text(
-                  '${entry.energyKcal} kcal',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: colors.primary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+            for (var i = 0; i < entry.items.length; i++) ...[
+              if (i > 0) const Divider(height: 16),
+              _DiaryItemRow(item: entry.items[i]),
+            ],
+            if (entry.note != null && entry.note!.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                '備註：${entry.note}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
                 ),
-                const SizedBox(width: 16),
-                Text(
-                  '蛋白質 ${entry.proteinG} g',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ],
         ),
       ),
@@ -100,66 +251,67 @@ class _DiaryEntryCard extends StatelessWidget {
   }
 }
 
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.confirmed});
+class _DiaryItemRow extends StatelessWidget {
+  const _DiaryItemRow({required this.item});
 
-  final bool confirmed;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final bg = confirmed ? colors.primaryContainer : colors.tertiaryContainer;
-    final fg = confirmed
-        ? colors.onPrimaryContainer
-        : colors.onTertiaryContainer;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        confirmed ? '已確認 · Confirmed' : '待確認 · Review',
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(color: fg),
-      ),
-    );
-  }
-}
-
-class _DemoNoticeBanner extends StatelessWidget {
-  const _DemoNoticeBanner({
-    required this.color,
-    required this.textColor,
-    required this.text,
-  });
-
-  final Color color;
-  final Color textColor;
-  final String text;
+  final DiaryEntryItem item;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.info_outline, size: 18, color: textColor),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: textColor),
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(item.displayName, style: theme.textTheme.titleMedium),
+            ),
+            Text(
+              '${item.confirmedGrams} g',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+        if (item.predictedGrams != null && item.predictedGrams!.isNotEmpty)
+          Text(
+            'AI 原估 ${item.predictedGrams} g → 確認 ${item.confirmedGrams} g',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
             ),
           ),
-        ],
-      ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          children: [
+            Text(
+              item.energyKcal != null ? '${item.energyKcal} kcal' : '熱量 缺值',
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: colors.primary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            Text(
+              '蛋白質 ${item.proteinG ?? '缺值'} g',
+              style: theme.textTheme.bodySmall,
+            ),
+            Text(
+              '碳水 ${item.carbohydrateG ?? '缺值'} g',
+              style: theme.textTheme.bodySmall,
+            ),
+            Text('脂肪 ${item.fatG ?? '缺值'} g', style: theme.textTheme.bodySmall),
+            Text(
+              '鈉 ${item.sodiumMg ?? '缺值'} mg',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

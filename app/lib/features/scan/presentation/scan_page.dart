@@ -2,9 +2,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_config.dart';
+import '../../../core/api/api_exception.dart';
+import '../../../core/auth/auth_state.dart';
+import '../../diary/data/http_diary_repository.dart';
+import '../../diary/domain/diary_entry.dart';
 import '../domain/product.dart';
 import 'barcode_scanner_page.dart';
 import 'coldstart_page.dart';
+import 'food_recognition_page.dart';
 import 'scan_providers.dart';
 
 class ScanPage extends ConsumerStatefulWidget {
@@ -97,6 +102,19 @@ class _ScanPageState extends ConsumerState<ScanPage> {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 12),
+          _UpcomingActionCard(
+            key: const Key('open_food_recognition_card'),
+            icon: Icons.restaurant_outlined,
+            title: '食物照片辨識 · Food Recognition',
+            subtitle: '上傳餐點照片執行 RAG、自我一致性與份量校正，確認後寫入紀錄',
+            badge: '模組四',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const FoodRecognitionPage(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
           _UpcomingActionCard(
             key: const Key('open_coldstart_card'),
             icon: Icons.document_scanner_outlined,
@@ -258,23 +276,159 @@ class _LookupResultSection extends StatelessWidget {
   }
 }
 
-class _ProductResultCard extends StatefulWidget {
+class _ProductResultCard extends ConsumerStatefulWidget {
   const _ProductResultCard({required this.product});
 
   final Product product;
 
   @override
-  State<_ProductResultCard> createState() => _ProductResultCardState();
+  ConsumerState<_ProductResultCard> createState() => _ProductResultCardState();
 }
 
-class _ProductResultCardState extends State<_ProductResultCard> {
+class _ProductResultCardState extends ConsumerState<_ProductResultCard> {
+  static final RegExp _positiveDecimalPattern = RegExp(r'^[0-9]+(\.[0-9]+)?$');
   int _selectedIndex = 0;
+  bool _isLogging = false;
 
   @override
   void didUpdateWidget(covariant _ProductResultCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.product.id != widget.product.id) {
       _selectedIndex = 0;
+    }
+  }
+
+  Future<void> _openLogToDiaryDialog() async {
+    final product = widget.product;
+    final defaultAmount = product.servingSize ?? product.netContent ?? '100';
+    final gramsController = TextEditingController(text: defaultAmount);
+    final noteController = TextEditingController();
+    var selectedMeal = MealType.lunch;
+    String? error;
+
+    try {
+      final confirmed = await showDialog<(MealType, String, String)>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('加入飲食紀錄 · Log to Diary'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  product.name,
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<MealType>(
+                  key: const Key('barcode_log_meal_type'),
+                  initialValue: selectedMeal,
+                  decoration: const InputDecoration(
+                    labelText: '餐別 · Meal Type',
+                  ),
+                  items: [
+                    for (final mt in MealType.values)
+                      DropdownMenuItem(value: mt, child: Text(mt.displayLabel)),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      setDialogState(() => selectedMeal = v);
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('barcode_log_grams_input'),
+                  controller: gramsController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: '份量 (${product.contentUnit}) · Amount',
+                    errorText: error,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('barcode_log_note_input'),
+                  controller: noteController,
+                  decoration: const InputDecoration(labelText: '備註（選填）· Note'),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('取消 · Cancel'),
+              ),
+              FilledButton(
+                key: const Key('barcode_log_confirm_button'),
+                onPressed: () {
+                  final raw = gramsController.text.trim();
+                  final parsed = double.tryParse(raw);
+                  if (!_positiveDecimalPattern.hasMatch(raw) ||
+                      parsed == null ||
+                      parsed <= 0) {
+                    setDialogState(() => error = '請輸入大於 0 的數字');
+                    return;
+                  }
+                  Navigator.of(
+                    dialogContext,
+                  ).pop((selectedMeal, raw, noteController.text.trim()));
+                },
+                child: const Text('儲存 · Save'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || confirmed == null) return;
+
+      setState(() => _isLogging = true);
+      final entry = await ref
+          .read(diaryRepositoryProvider)
+          .createEntry(
+            CreateDiaryEntryInput(
+              mealType: confirmed.$1,
+              note: confirmed.$3,
+              items: [
+                CreateDiaryItemInput(
+                  itemKind: 'product',
+                  itemId: product.id,
+                  displayName: product.name,
+                  confirmedGrams: confirmed.$2,
+                ),
+              ],
+            ),
+          );
+      if (!mounted) return;
+      ref.invalidate(diaryEntriesProvider);
+      final kcal = entry.items.isNotEmpty ? entry.items.first.energyKcal : null;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(kcal != null ? '已加入飲食紀錄（伺服器計算：$kcal kcal）' : '已加入飲食紀錄'),
+        ),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.statusCode == 401) {
+        ref.read(authStateProvider.notifier).clearExpiredSession(e.message);
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('寫入紀錄失敗：${e.message}')));
+    } on Exception {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('寫入紀錄失敗，請稍後再試')));
+    } finally {
+      gramsController.dispose();
+      noteController.dispose();
+      if (mounted) {
+        setState(() => _isLogging = false);
+      }
     }
   }
 
@@ -373,6 +527,31 @@ class _ProductResultCardState extends State<_ProductResultCard> {
               ],
               _NutritionTable(facts: product.nutrition[safeIndex]),
             ],
+            const SizedBox(height: 16),
+            Builder(
+              builder: (context) {
+                final isAuthenticated = ref.watch(
+                  authStateProvider.select((s) => s.isAuthenticated),
+                );
+                return SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    key: const Key('barcode_log_to_diary_button'),
+                    onPressed: (!isAuthenticated || _isLogging)
+                        ? null
+                        : _openLogToDiaryDialog,
+                    icon: const Icon(Icons.playlist_add_check_outlined),
+                    label: Text(
+                      !isAuthenticated
+                          ? '請先登入以加入飲食紀錄 · Sign In to Log'
+                          : _isLogging
+                          ? '寫入中...'
+                          : '加入飲食紀錄 · Log to Diary',
+                    ),
+                  ),
+                );
+              },
+            ),
           ],
         ),
       ),
