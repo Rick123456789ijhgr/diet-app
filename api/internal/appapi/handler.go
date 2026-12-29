@@ -11,27 +11,76 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
+
+	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	api "github.com/your-org/diet-app/api/gen/openapi/appapi"
+	"github.com/your-org/diet-app/api/internal/auth"
 	"github.com/your-org/diet-app/api/internal/barcode"
+	"github.com/your-org/diet-app/api/internal/diary"
+	"github.com/your-org/diet-app/api/internal/job"
 	"github.com/your-org/diet-app/api/internal/platform/requestid"
 	"github.com/your-org/diet-app/api/internal/product"
+	"github.com/your-org/diet-app/api/internal/recognition"
 )
+
+// AuthService 是身分驗證與工作階段管理介面；正式實作為 *auth.Service。
+type AuthService interface {
+	Login(ctx context.Context, username, password string) (auth.User, string, error)
+	Authenticate(ctx context.Context, token string) (auth.User, error)
+	Logout(ctx context.Context, token string) error
+}
 
 // BarcodeLookup 是條碼查詢的 service 介面；正式實作為 *barcode.Service。
 type BarcodeLookup interface {
 	Lookup(ctx context.Context, code string) (product.Product, error)
 }
 
-// Options 是 APP API 依賴的各領域 service；nil 表示沒有設定資料庫，相關端點回 503 DB_UNAVAILABLE。
-type Options struct {
-	Barcode BarcodeLookup
-	Logger  *slog.Logger
+// JobService 是長時間任務查詢介面；正式實作為 *job.Service。
+type JobService interface {
+	GetForUser(ctx context.Context, id, userID string) (job.Job, error)
 }
 
-// MaxBodyBytes 是 APP API 請求本文的上限。目前唯一有本文的端點是發票解析（兩段 QR 字串，各數百位元組），
-// 64 KiB 已足夠；超過時回 413 REQUEST_TOO_LARGE，不把整個本文讀進記憶體（這些端點不需登入）。
-const MaxBodyBytes = 64 << 10
+// RecognitionService 是模組四食物照片辨識服務介面；正式實作為 *recognition.Service。
+type RecognitionService interface {
+	SubmitFood(ctx context.Context, in recognition.SubmitInput) (job.Job, error)
+}
+
+// DiaryService 是飲食紀錄服務介面；正式實作為 *diary.Service。
+type DiaryService interface {
+	CreateEntry(ctx context.Context, in diary.CreateEntryInput) (diary.Entry, error)
+	ListEntries(ctx context.Context, userID string, opts diary.ListOptions) ([]diary.Entry, error)
+}
+
+// Options 是 APP API 依賴的各領域 service；nil 表示沒有設定資料庫，相關端點回 503 DB_UNAVAILABLE。
+type Options struct {
+	Auth        AuthService
+	Barcode     BarcodeLookup
+	Jobs        JobService
+	Recognition RecognitionService
+	Diary       DiaryService
+	Logger      *slog.Logger
+}
+
+// MaxBodyBytes 是一般 APP API 請求本文的上限（64 KiB）。
+// MaxRecognitionBodyBytes 是食物辨識端點（含 base64 照片）的本文上限（16 MiB）。
+const (
+	MaxBodyBytes            = 64 << 10
+	MaxRecognitionBodyBytes = 16 << 20
+)
+
+type tokenKey struct{}
+
+// protectedOperations 列出必須提供合法 Bearer Token 的 OpenAPI operationID。
+var protectedOperations = map[string]bool{
+	"Logout":           true,
+	"GetCurrentUser":   true,
+	"RecognizeFood":    true,
+	"GetJob":           true,
+	"ListDiaryEntries": true,
+	"CreateDiaryEntry": true,
+}
 
 // Register 把 APP API 的路由註冊到 mux（含 GET /healthz）。
 func Register(mux *http.ServeMux, opts Options) {
@@ -39,8 +88,16 @@ func Register(mux *http.ServeMux, opts Options) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	h := &handler{barcode: opts.Barcode}
-	strict := api.NewStrictHandlerWithOptions(h, nil, api.StrictHTTPServerOptions{
+	h := &handler{
+		auth:        opts.Auth,
+		barcode:     opts.Barcode,
+		jobs:        opts.Jobs,
+		recognition: opts.Recognition,
+		diary:       opts.Diary,
+	}
+	strict := api.NewStrictHandlerWithOptions(h, []api.StrictMiddlewareFunc{
+		bearerAuthMiddleware(opts.Auth),
+	}, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			writeError(w, requestError(err))
 		},
@@ -66,8 +123,47 @@ func Register(mux *http.ServeMux, opts Options) {
 	})
 }
 
+func bearerAuthMiddleware(authSvc AuthService) api.StrictMiddlewareFunc {
+	return func(f api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
+		if !protectedOperations[operationID] {
+			return f
+		}
+		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+			if authSvc == nil {
+				return nil, errDBUnavailable
+			}
+			token := extractBearerToken(r.Header.Get("Authorization"))
+			if token == "" {
+				return nil, errUnauthenticated
+			}
+			user, err := authSvc.Authenticate(ctx, token)
+			if errors.Is(err, auth.ErrUnauthenticated) {
+				return nil, errUnauthenticated
+			}
+			if err != nil {
+				return nil, err
+			}
+			ctx = auth.WithUser(ctx, user)
+			ctx = context.WithValue(ctx, tokenKey{}, token)
+			return f(ctx, w, r, request)
+		}
+	}
+}
+
+func extractBearerToken(header string) string {
+	const prefix = "Bearer "
+	if len(header) <= len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
+		return ""
+	}
+	return strings.TrimSpace(header[len(prefix):])
+}
+
 type handler struct {
-	barcode BarcodeLookup
+	auth        AuthService
+	barcode     BarcodeLookup
+	jobs        JobService
+	recognition RecognitionService
+	diary       DiaryService
 }
 
 var _ api.StrictServerInterface = (*handler)(nil)
@@ -79,6 +175,232 @@ func (h *handler) GetHealth(context.Context, api.GetHealthRequestObject) (api.Ge
 // ParseInvoice 屬於模組二 Phase 3，尚未實作。
 func (h *handler) ParseInvoice(context.Context, api.ParseInvoiceRequestObject) (api.ParseInvoiceResponseObject, error) {
 	return nil, errNotImplemented
+}
+
+// Login 驗證帳號密碼並回傳 Bearer Token。
+func (h *handler) Login(ctx context.Context, req api.LoginRequestObject) (api.LoginResponseObject, error) {
+	if h.auth == nil {
+		return nil, errDBUnavailable
+	}
+	if req.Body == nil || strings.TrimSpace(req.Body.Username) == "" || req.Body.Password == "" {
+		return api.Login400JSONResponse(errBody("INVALID_REQUEST", "帳號與密碼不可為空", "")), nil
+	}
+	user, token, err := h.auth.Login(ctx, req.Body.Username, req.Body.Password)
+	switch {
+	case err == nil:
+		apiUser, err := toAPIAuthUser(user)
+		if err != nil {
+			return nil, err
+		}
+		return api.Login200JSONResponse{Token: token, User: apiUser}, nil
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		return api.Login401JSONResponse(errBody("INVALID_CREDENTIALS", err.Error(), "")), nil
+	case errors.Is(err, auth.ErrTooManyAttempts):
+		return api.Login429JSONResponse(errBody("TOO_MANY_ATTEMPTS", err.Error(), "")), nil
+	default:
+		return nil, err
+	}
+}
+
+// Logout 撤銷目前的 Bearer Token。
+func (h *handler) Logout(ctx context.Context, _ api.LogoutRequestObject) (api.LogoutResponseObject, error) {
+	token, _ := ctx.Value(tokenKey{}).(string)
+	if err := h.auth.Logout(ctx, token); err != nil {
+		return nil, err
+	}
+	return api.Logout204Response{}, nil
+}
+
+// GetCurrentUser 回傳目前登入者的基本資訊。
+func (h *handler) GetCurrentUser(ctx context.Context, _ api.GetCurrentUserRequestObject) (api.GetCurrentUserResponseObject, error) {
+	user, ok := auth.UserFrom(ctx)
+	if !ok {
+		return nil, errUnauthenticated
+	}
+	apiUser, err := toAPIAuthUser(user)
+	if err != nil {
+		return nil, err
+	}
+	return api.GetCurrentUser200JSONResponse(apiUser), nil
+}
+
+// RecognizeFood 提交食物照片給模組四服務執行非同步辨識，立即回傳 202 與任務 ID。
+func (h *handler) RecognizeFood(ctx context.Context, req api.RecognizeFoodRequestObject) (api.RecognizeFoodResponseObject, error) {
+	if h.recognition == nil {
+		return nil, errDBUnavailable
+	}
+	user, ok := auth.UserFrom(ctx)
+	if !ok {
+		return nil, errUnauthenticated
+	}
+	if req.Body == nil {
+		return api.RecognizeFood400JSONResponse(errBody("INVALID_REQUEST", "請求本文不可為空", "")), nil
+	}
+	hint := ""
+	if req.Body.Hint != nil {
+		hint = *req.Body.Hint
+	}
+
+	j, err := h.recognition.SubmitFood(ctx, recognition.SubmitInput{
+		UserID:      user.ID,
+		ImageBase64: req.Body.ImageBase64,
+		Hint:        hint,
+	})
+	var ve *recognition.ValidationError
+	switch {
+	case err == nil:
+		apiJob, err := toAPIJob(j)
+		if err != nil {
+			return nil, err
+		}
+		return api.RecognizeFood202JSONResponse(apiJob), nil
+	case errors.As(err, &ve):
+		return api.RecognizeFood400JSONResponse(errBody("INVALID_REQUEST", ve.Message, ve.Field)), nil
+	case errors.Is(err, job.ErrTooManyJobs):
+		return api.RecognizeFood429JSONResponse(errBody("TOO_MANY_REQUESTS", err.Error(), "")), nil
+	case errors.Is(err, job.ErrShuttingDown):
+		return nil, &Error{http.StatusServiceUnavailable, "SERVER_SHUTTING_DOWN", "伺服器正在重新啟動，請稍後再試", ""}
+	default:
+		return nil, err
+	}
+}
+
+// GetJob 查詢屬於目前登入者的長時間任務狀態與結果。
+func (h *handler) GetJob(ctx context.Context, req api.GetJobRequestObject) (api.GetJobResponseObject, error) {
+	if h.jobs == nil {
+		return nil, errDBUnavailable
+	}
+	user, ok := auth.UserFrom(ctx)
+	if !ok {
+		return nil, errUnauthenticated
+	}
+	j, err := h.jobs.GetForUser(ctx, req.Id.String(), user.ID)
+	if errors.Is(err, job.ErrNotFound) {
+		return api.GetJob404JSONResponse(errBody("JOB_NOT_FOUND", "找不到指定的任務", "id")), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	apiJob, err := toAPIJob(j)
+	if err != nil {
+		return nil, err
+	}
+	return api.GetJob200JSONResponse(apiJob), nil
+}
+
+// CreateDiaryEntry 接收使用者確認後的食物清單，由 Go 計算營養素並寫入飲食紀錄。
+func (h *handler) CreateDiaryEntry(ctx context.Context, req api.CreateDiaryEntryRequestObject) (api.CreateDiaryEntryResponseObject, error) {
+	if h.diary == nil {
+		return nil, errDBUnavailable
+	}
+	user, ok := auth.UserFrom(ctx)
+	if !ok {
+		return nil, errUnauthenticated
+	}
+	if req.Body == nil || len(req.Body.Items) == 0 {
+		return api.CreateDiaryEntry400JSONResponse(errBody("INVALID_REQUEST", "items 不可為空", "items")), nil
+	}
+
+	in := diary.CreateEntryInput{
+		UserID: user.ID,
+		Items:  make([]diary.CreateItemInput, 0, len(req.Body.Items)),
+	}
+	if req.Body.EatenAt != nil {
+		in.EatenAt = *req.Body.EatenAt
+	}
+	if req.Body.MealType != nil {
+		in.MealType = diary.MealType(*req.Body.MealType)
+	}
+	if req.Body.Note != nil {
+		in.Note = *req.Body.Note
+	}
+	if req.Body.JobId != nil {
+		in.JobID = req.Body.JobId.String()
+	}
+	if req.Body.RawRecognitionJson != nil {
+		raw, err := json.Marshal(req.Body.RawRecognitionJson)
+		if err != nil {
+			return api.CreateDiaryEntry400JSONResponse(
+				errBody("INVALID_REQUEST", "raw_recognition_json 無法序列化", "raw_recognition_json"),
+			), nil
+		}
+		in.RawRecognitionJSON = raw
+	}
+	for i, it := range req.Body.Items {
+		ci := diary.CreateItemInput{
+			DisplayName:    it.DisplayName,
+			ConfirmedGrams: it.ConfirmedGrams,
+		}
+		if it.PredictedGrams != nil {
+			ci.PredictedGrams = *it.PredictedGrams
+		}
+		if (it.ItemKind == nil) != (it.ItemId == nil) {
+			return api.CreateDiaryEntry400JSONResponse(
+				errBody("INVALID_REQUEST", "item_kind 與 item_id 須同時提供或同時省略", fmt.Sprintf("items[%d]", i)),
+			), nil
+		}
+		if it.ItemKind != nil && it.ItemId != nil {
+			ci.ItemRef = &product.ItemRef{
+				Kind: product.ItemKind(*it.ItemKind),
+				ID:   it.ItemId.String(),
+			}
+		}
+		in.Items = append(in.Items, ci)
+	}
+
+	entry, err := h.diary.CreateEntry(ctx, in)
+	var ve *diary.ValidationError
+	switch {
+	case err == nil:
+		out, err := toAPIDiaryEntry(entry)
+		if err != nil {
+			return nil, err
+		}
+		return api.CreateDiaryEntry201JSONResponse(out), nil
+	case errors.As(err, &ve):
+		return api.CreateDiaryEntry400JSONResponse(errBody("INVALID_REQUEST", ve.Message, ve.Field)), nil
+	case errors.Is(err, diary.ErrItemNotFound):
+		return api.CreateDiaryEntry400JSONResponse(errBody("ITEM_NOT_FOUND", err.Error(), "items")), nil
+	case errors.Is(err, diary.ErrInvalidJob):
+		return api.CreateDiaryEntry400JSONResponse(errBody("INVALID_JOB", err.Error(), "job_id")), nil
+	default:
+		return nil, err
+	}
+}
+
+// ListDiaryEntries 依時間範圍查詢目前登入者的飲食紀錄列表。
+func (h *handler) ListDiaryEntries(ctx context.Context, req api.ListDiaryEntriesRequestObject) (api.ListDiaryEntriesResponseObject, error) {
+	if h.diary == nil {
+		return nil, errDBUnavailable
+	}
+	user, ok := auth.UserFrom(ctx)
+	if !ok {
+		return nil, errUnauthenticated
+	}
+	opts := diary.ListOptions{
+		From: req.Params.From,
+		To:   req.Params.To,
+	}
+	if req.Params.Limit != nil {
+		opts.Limit = *req.Params.Limit
+	}
+	entries, err := h.diary.ListEntries(ctx, user.ID, opts)
+	var ve *diary.ValidationError
+	if errors.As(err, &ve) {
+		return api.ListDiaryEntries400JSONResponse(errBody("INVALID_REQUEST", ve.Message, ve.Field)), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.DiaryEntry, 0, len(entries))
+	for _, e := range entries {
+		ae, err := toAPIDiaryEntry(e)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ae)
+	}
+	return api.ListDiaryEntries200JSONResponse(out), nil
 }
 
 func (h *handler) GetProductByBarcode(ctx context.Context, req api.GetProductByBarcodeRequestObject) (api.GetProductByBarcodeResponseObject, error) {
@@ -106,6 +428,18 @@ func (h *handler) GetProductByBarcode(ctx context.Context, req api.GetProductByB
 	default:
 		return nil, err
 	}
+}
+
+func toAPIAuthUser(u auth.User) (api.AuthUser, error) {
+	var id openapi_types.UUID
+	if err := id.UnmarshalText([]byte(u.ID)); err != nil {
+		return api.AuthUser{}, fmt.Errorf("appapi: 使用者 ID %q 不是 UUID: %w", u.ID, err)
+	}
+	return api.AuthUser{
+		Id:          id,
+		Username:    u.Username,
+		DisplayName: u.DisplayName,
+	}, nil
 }
 
 // toAPIProduct 把領域型別轉成 API 型別；數值本來就是十進位字串，原樣搬過去。
@@ -147,6 +481,91 @@ func optional(s string) *string {
 	return &s
 }
 
+func parseUUIDPtr(s string) (*openapi_types.UUID, error) {
+	if s == "" {
+		return nil, nil
+	}
+	var u openapi_types.UUID
+	if err := u.UnmarshalText([]byte(s)); err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+func toAPIJob(j job.Job) (api.Job, error) {
+	var id openapi_types.UUID
+	if err := id.UnmarshalText([]byte(j.ID)); err != nil {
+		return api.Job{}, fmt.Errorf("appapi: 任務 ID %q 不是 UUID: %w", j.ID, err)
+	}
+	out := api.Job{
+		Id:        id,
+		Kind:      j.Kind,
+		Status:    api.JobStatus(j.Status),
+		Error:     optional(j.Error),
+		CreatedAt: j.CreatedAt,
+		UpdatedAt: j.UpdatedAt,
+	}
+	if len(j.Result) > 0 {
+		var res map[string]any
+		if err := json.Unmarshal(j.Result, &res); err != nil {
+			return api.Job{}, fmt.Errorf("appapi: 解析任務結果 JSON 失敗: %w", err)
+		}
+		out.Result = &res
+	}
+	return out, nil
+}
+
+func toAPIDiaryEntry(e diary.Entry) (api.DiaryEntry, error) {
+	var id openapi_types.UUID
+	if err := id.UnmarshalText([]byte(e.ID)); err != nil {
+		return api.DiaryEntry{}, fmt.Errorf("appapi: 紀錄 ID %q 不是 UUID: %w", e.ID, err)
+	}
+	jobID, err := parseUUIDPtr(e.JobID)
+	if err != nil {
+		return api.DiaryEntry{}, fmt.Errorf("appapi: job_id %q 不是 UUID: %w", e.JobID, err)
+	}
+	items := make([]api.DiaryEntryItem, 0, len(e.Items))
+	for _, it := range e.Items {
+		var itemRowID openapi_types.UUID
+		if err := itemRowID.UnmarshalText([]byte(it.ID)); err != nil {
+			return api.DiaryEntry{}, fmt.Errorf("appapi: 項目 ID %q 不是 UUID: %w", it.ID, err)
+		}
+		ai := api.DiaryEntryItem{
+			Id:             itemRowID,
+			DisplayName:    it.DisplayName,
+			PredictedGrams: optional(it.PredictedGrams),
+			ConfirmedGrams: it.ConfirmedGrams,
+			EnergyKcal:     optional(it.EnergyKcal),
+			ProteinG:       optional(it.ProteinG),
+			FatG:           optional(it.FatG),
+			SaturatedFatG:  optional(it.SaturatedFatG),
+			TransFatG:      optional(it.TransFatG),
+			CarbohydrateG:  optional(it.CarbohydrateG),
+			SugarG:         optional(it.SugarG),
+			SodiumMg:       optional(it.SodiumMg),
+		}
+		if it.ItemRef != nil {
+			k := api.DiaryEntryItemItemKind(it.ItemRef.Kind)
+			ai.ItemKind = &k
+			refID, err := parseUUIDPtr(it.ItemRef.ID)
+			if err != nil {
+				return api.DiaryEntry{}, fmt.Errorf("appapi: 品項 ID %q 不是 UUID: %w", it.ItemRef.ID, err)
+			}
+			ai.ItemId = refID
+		}
+		items = append(items, ai)
+	}
+	return api.DiaryEntry{
+		Id:        id,
+		EatenAt:   e.EatenAt,
+		MealType:  api.DiaryEntryMealType(e.MealType),
+		Note:      optional(e.Note),
+		JobId:     jobID,
+		Items:     items,
+		CreatedAt: e.CreatedAt,
+	}, nil
+}
+
 func errBody(code, message, field string) api.Error {
 	e := api.Error{Code: code, Message: message}
 	if field != "" {
@@ -171,15 +590,20 @@ const (
 )
 
 var (
-	errDBUnavailable  = &Error{http.StatusServiceUnavailable, codeDBUnavailable, "伺服器沒有設定資料庫（DATABASE_URL）", ""}
-	errNotImplemented = &Error{http.StatusNotImplemented, codeNotImplemented, "尚未實作", ""}
+	errDBUnavailable   = &Error{http.StatusServiceUnavailable, codeDBUnavailable, "伺服器沒有設定資料庫（DATABASE_URL）", ""}
+	errNotImplemented  = &Error{http.StatusNotImplemented, codeNotImplemented, "尚未實作", ""}
+	errUnauthenticated = &Error{http.StatusUnauthorized, "UNAUTHENTICATED", "尚未登入或登入已過期", ""}
 )
 
-// limitBody 以 http.MaxBytesReader 限制請求本文為 MaxBodyBytes；讀到上限時解碼失敗，經 requestError 轉成 413。
+// limitBody 以 http.MaxBytesReader 限制請求本文大小；食物辨識端點放寬至 MaxRecognitionBodyBytes。
 func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil && r.Body != http.NoBody {
-			r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
+			limit := int64(MaxBodyBytes)
+			if r.URL.Path == "/recognition/food" {
+				limit = MaxRecognitionBodyBytes
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 		next.ServeHTTP(w, r)
 	})

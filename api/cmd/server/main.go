@@ -32,11 +32,14 @@ import (
 	"github.com/your-org/diet-app/api/internal/auth"
 	"github.com/your-org/diet-app/api/internal/barcode"
 	"github.com/your-org/diet-app/api/internal/coldstart"
+	"github.com/your-org/diet-app/api/internal/diary"
+	"github.com/your-org/diet-app/api/internal/job"
 	"github.com/your-org/diet-app/api/internal/pgstore"
 	"github.com/your-org/diet-app/api/internal/platform/aiclient"
 	"github.com/your-org/diet-app/api/internal/platform/httpmw"
 	"github.com/your-org/diet-app/api/internal/platform/objstore"
 	"github.com/your-org/diet-app/api/internal/product"
+	"github.com/your-org/diet-app/api/internal/recognition"
 	"github.com/your-org/diet-app/api/internal/webui"
 	"github.com/your-org/diet-app/api/internal/workbench"
 )
@@ -65,11 +68,19 @@ func run(logger *slog.Logger) error {
 		DevTools: devTools, Logger: logger, SecureCookie: os.Getenv("WORKBENCH_SECURE_COOKIE") == "1",
 		AllowedHosts: workbench.ParseAllowedHosts(os.Getenv("WORKBENCH_ALLOWED_HOSTS")),
 	}
+	var jobSvc *job.Service
 	if db, objects := openStorage(logger); db != nil {
 		defer db.Close()
-		opts.Auth = auth.NewService(db)
-		opts.Catalog = product.NewItemService(db.Items())
+		authSvc := auth.NewService(db)
+		itemSvc := product.NewItemService(db.Items())
+		jobSvc = job.NewService(db, job.WithLogger(logger))
+		opts.Auth = authSvc
+		opts.Catalog = itemSvc
+		appOpts.Auth = authSvc
 		appOpts.Barcode = barcode.NewService(product.NewService(db.Products()))
+		appOpts.Jobs = jobSvc
+		appOpts.Recognition = recognition.NewService(jobSvc, ai)
+		appOpts.Diary = diary.NewService(db, itemSvc)
 		if objects != nil {
 			opts.Coldstart = coldstart.NewService(db, objects, workbench.NewPreprocessor(ai, ai).WithLogger(logger), logger)
 		}
@@ -101,6 +112,11 @@ func run(logger *slog.Logger) error {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	if jobSvc != nil {
+		if err := jobSvc.Shutdown(shutdownCtx); err != nil {
+			logger.Warn("job service shutdown timed out", "err", err)
+		}
 	}
 	return nil
 }
