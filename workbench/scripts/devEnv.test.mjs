@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { aiStorageEnvFrom, lockfileState, storageEnvFrom } from './devEnv.mjs'
+import { aiLlmEnvFrom, aiStorageEnvFrom, lockfileState, storageEnvFrom } from './devEnv.mjs'
 
 const from = (values) => (k) => values[k]
 
@@ -44,6 +44,22 @@ describe('啟動腳本的資料庫設定', () => {
     })
     expect(aiStorageEnvFrom(from({ AI_DATABASE_URL: 'postgres://ro' }))).toEqual({
       DATABASE_URL: 'postgres://ro',
+    })
+  })
+
+  it('只擷取非空的 LLM 設定給 Python，不洩漏其他環境變數', () => {
+    expect(
+      aiLlmEnvFrom(
+        from({
+          LLM_MODEL: ' gemini/gemini-2.5-flash ',
+          LLM_API_KEY: 'sk-test',
+          AI_LLM_TIMEOUT: '',
+          POSTGRES_PASSWORD: 'secret',
+        }),
+      ),
+    ).toEqual({
+      LLM_MODEL: 'gemini/gemini-2.5-flash',
+      LLM_API_KEY: 'sk-test',
     })
   })
 })

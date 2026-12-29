@@ -17,6 +17,7 @@
 | [`tasks/m1-preprocess.md`](tasks/m1-preprocess.md) | 模組一：影像前處理 | Phase 1–5 完成 |
 | [`tasks/m2-barcode-invoice-label.md`](tasks/m2-barcode-invoice-label.md) | 模組二：條碼查詢、電子發票、營養標示讀取 | Phase 0–2、4、5 完成；Phase 3（電子發票）暫緩 |
 | [`tasks/m3-product-db.md`](tasks/m3-product-db.md) | 模組三：產品資料庫（食藥署資料、別名、給 Python 的 `ai_*` view） | Phase 0–5 完成 |
+| [`tasks/m4-llm-recognition.md`](tasks/m4-llm-recognition.md) | 模組四：LLM 辨識與校正（RAG、自我一致性、統計校正、飲食紀錄與 E4 消融） | Phase 1–5 實作完成（待分批審核合併）；Phase 6–7 待規格審核 |
 | [`tasks/workbench-react.md`](tasks/workbench-react.md) | 開發工作台改版（React＋Go）與冷啟動上傳 | 已實作 |
 
 ## 架構決策（`adr/`）
@@ -29,6 +30,7 @@
 | [`adr/0003-workbench-react-go.md`](adr/0003-workbench-react-go.md) | 工作台改為 React，經 Go 存取 | 已採納 |
 | [`adr/0004-preprocess-scope-static-photos.md`](adr/0004-preprocess-scope-static-photos.md) | 伺服器前處理只服務靜態照片；APP 即時掃描用現成套件 | 已採納 |
 | [`adr/0005-preprocess-experiment-design.md`](adr/0005-preprocess-experiment-design.md) | 前處理實驗改為「每個方法都執行」，以原始樣本為統計單位 | 已採納 |
+| [`adr/0006-module4-vlm-grounding-calibration.md`](adr/0006-module4-vlm-grounding-calibration.md) | 模組四 VLM 飲食辨識的資料庫約束、統計校正與雙層數值計算 | 已採納 |
 
 ## 實驗設計
 

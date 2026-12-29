@@ -1,0 +1,13 @@
+{
+  "name": "r2_rag_sc",
+  "description": "啟用 RAG 與自我一致性（3 次取樣多數決），無統計校正",
+  "config": {
+    "enable_rag": true,
+    "enable_two_stage_rag": true,
+    "enable_self_consistency": true,
+    "enable_calibration": false,
+    "consistency": {
+      "num_samples": 3
+    }
+  }
+}

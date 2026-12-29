@@ -46,6 +46,31 @@ export function aiStorageEnvFrom(get) {
   return {}
 }
 
+const AI_LLM_KEYS = [
+  'LLM_MODEL',
+  'LLM_API_KEY',
+  'LLM_API_BASE',
+  'AI_LLM_TIMEOUT',
+  'AI_LLM_CACHE_DIR',
+  'OPENAI_API_KEY',
+  'GEMINI_API_KEY',
+  'ANTHROPIC_API_KEY',
+]
+
+/**
+ * 讀取外部 LLM／VLM 相關設定交給 Python 服務（規則 6：絕不傳給 Go 或前端）。
+ */
+export function aiLlmEnvFrom(get) {
+  const env = {}
+  for (const key of AI_LLM_KEYS) {
+    const val = get(key)
+    if (val && String(val).trim() !== '') {
+      env[key] = String(val).trim()
+    }
+  }
+  return env
+}
+
 /**
  * 前端套件的安裝狀態：'missing-lock'（沒有 package-lock.json）、'up-to-date'、'stale'（需要 npm ci）。
  * npm 安裝完會寫入 node_modules/.package-lock.json；比 package-lock.json 舊代表套件有更新。

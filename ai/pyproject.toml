@@ -19,7 +19,7 @@ vision = ["opencv-python-headless==4.12.0.88", "pyzbar==0.1.9", "zxing-cpp==3.1.
 # PaddleOCR 不列入：其依賴 paddlex 釘死 opencv-contrib-python==4.10.0.84，會取代 vision 的 OpenCV；
 # 改裝在獨立環境 ai/.venv-paddle（requirements-paddle.txt），經子行程呼叫。
 ocr = ["pytesseract==0.3.13"]
-llm = ["litellm"]
+llm = ["litellm>=1.70.0,<2.0"]
 analytics = ["pandas>=2.2", "scipy", "pulp"]
 # gRPC 服務（dietai.server）；protobuf 版本須與 proto/buf.gen.yaml 的外掛相容
 grpc = [
@@ -73,6 +73,10 @@ extend-immutable-calls = [
   "dietai.preprocess.config.LabelConfig",
   "dietai.preprocess.config.FoodConfig",
   "dietai.label_parsing.config.LabelReadConfig",
+  "dietai.recognition.config.RagConfig",
+  "dietai.recognition.config.ConsistencyConfig",
+  "dietai.recognition.config.CalibrationConfig",
+  "dietai.recognition.config.RecognitionConfig",
   "dietai.evaluation.methods.GreedyCriteria",
 ]
 
@@ -84,6 +88,7 @@ files = [
   "src/dietai/synthetic",
   "src/dietai/evaluation",
   "src/dietai/label_parsing",
+  "src/dietai/recognition",
   "src/dietai/adapters",
   "src/dietai/devtools",
   "src/dietai/server",
@@ -123,4 +128,9 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 # pyzbar 無型別資訊；只在 PyzbarDecoder（實驗對照）使用
 module = ["pyzbar", "pyzbar.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# litellm 為選用依賴（dietai[llm]）；只在 adapters.llm.litellm_client 使用
+module = ["litellm", "litellm.*"]
 ignore_missing_imports = true

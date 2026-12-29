@@ -30,12 +30,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dietai.adapters.cache import FileCache
-from dietai.adapters.db import PostgresCatalog
+from dietai.adapters.db import PostgresCatalog, PostgresPortionStore
+from dietai.adapters.llm import vlm_from_env
 from dietai.adapters.ocr import CachedOcr, LockedOcr, make_engine
 from dietai.devtools.split_guard import roots_from_env
 from dietai.domain.food import FoodCatalog
+from dietai.domain.recognition import VlmClient
 from dietai.label_parsing.ocr import OcrEngine
+from dietai.recognition import PortionObservationStore
 from dietai.server.app import create_server
+from dietai.server.recognition import LLM_EXECUTOR
 
 logger = logging.getLogger("dietai.server")
 
@@ -109,12 +113,23 @@ def catalog_from_env(env: Mapping[str, str]) -> tuple[FoodCatalog | None, str]:
     return PostgresCatalog(dsn), ""
 
 
+def portion_store_from_env(env: Mapping[str, str]) -> PortionObservationStore | None:
+    """依 ``DATABASE_URL`` 建立唯讀份量修正觀測來源；未設定或缺少 ``psycopg`` 時回傳 ``None``。"""
+    dsn = env.get("DATABASE_URL", "").strip()
+    if not dsn or importlib.util.find_spec("psycopg") is None:
+        return None
+    return PostgresPortionStore(dsn)
+
+
 async def serve(
     listen: str,
     dev_tools: bool,
     ocr: OcrSetup,
     catalog: FoodCatalog | None = None,
     catalog_error: str = "Python 服務未設定唯讀資料庫（DATABASE_URL）",
+    vlm: VlmClient | None = None,
+    vlm_error: str = "未設定 LLM_MODEL 或 LLM_API_KEY",
+    portion_store: PortionObservationStore | None = None,
 ) -> None:
     """建立並啟動伺服器，阻塞到伺服器終止為止。
 
@@ -128,6 +143,9 @@ async def serve(
         test_split_roots=roots_from_env(os.environ),
         catalog=catalog,
         catalog_error=catalog_error,
+        vlm=vlm,
+        vlm_error=vlm_error,
+        portion_store=portion_store,
     )
     # 不使用 TLS；預設只監聽本機回送位址，呼叫端為 Go 主伺服器（ADR 0003）
     server.add_insecure_port(listen)
@@ -170,11 +188,27 @@ def main() -> None:
         )
     ocr = ocr_from_env(os.environ)
     catalog, catalog_error = catalog_from_env(os.environ)
+    portion_store = portion_store_from_env(os.environ)
+    vlm, vlm_error = vlm_from_env(os.environ)
+    if vlm is None:
+        logger.info("VLM 辨識未啟用：%s", vlm_error)
     try:
         with contextlib.suppress(KeyboardInterrupt):
-            asyncio.run(serve(listen, dev_tools, ocr, catalog, catalog_error))
+            asyncio.run(
+                serve(
+                    listen,
+                    dev_tools,
+                    ocr,
+                    catalog,
+                    catalog_error,
+                    vlm,
+                    vlm_error,
+                    portion_store=portion_store,
+                )
+            )
     finally:
         ocr.close()
+        LLM_EXECUTOR.shutdown(wait=False)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { aiStorageEnvFrom, lockfileState, storageEnvFrom } from './devEnv.mjs'
+import { aiLlmEnvFrom, aiStorageEnvFrom, lockfileState, storageEnvFrom } from './devEnv.mjs'
 
 // 專案根目錄（本檔在 workbench/scripts/ 下，往上兩層）；不依賴從哪個目錄執行
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -58,6 +58,11 @@ function storageEnv() {
 // Python 唯讀資料庫設定：只用 AI_DATABASE_URL 或 AI_DB_USER（規則 2），未設定時 Python 照常啟動。
 function aiStorageEnv() {
   return aiStorageEnvFrom(readDotenv())
+}
+
+// Python 專用外部 LLM／VLM 設定（規則 6：只在 ai 服務讀取，不傳給 Go）。
+function aiLlmEnv() {
+  return aiLlmEnvFrom(readDotenv())
 }
 // 使用者要開的網址：--dev 時是 Vite（由它代理到 Go），否則直接是 Go
 const webUrl = `http://localhost:${devMode ? webPort : apiPort}`
@@ -179,6 +184,7 @@ const procs = [
       // 絕不讓父 Shell 的寫入權限 DATABASE_URL 洩漏進 Python（規則 2）：沒有唯讀設定時顯式清除
       DATABASE_URL: undefined,
       ...aiStorageEnv(),
+      ...aiLlmEnv(),
     },
   },
   {

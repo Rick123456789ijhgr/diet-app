@@ -1,0 +1,13 @@
+{
+  "name": "r3_full",
+  "description": "完整模組四管線：RAG + 自我一致性 + 階層份量統計校正",
+  "config": {
+    "enable_rag": true,
+    "enable_two_stage_rag": true,
+    "enable_self_consistency": true,
+    "enable_calibration": true,
+    "consistency": {
+      "num_samples": 3
+    }
+  }
+}

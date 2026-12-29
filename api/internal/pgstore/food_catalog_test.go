@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -180,7 +181,8 @@ func TestFoodCatalogViews(t *testing.T) {
 	exec(`RESET ROLE`)
 }
 
-// down 可執行，且之後能再套用 up（000004 與 000003 皆可乾淨降版再升版；角色重複建立不能失敗）。
+// down 可執行，且之後能再套用 up（依反序回滾所有 >= 000003 的 migration 再依序升版，
+// 確保較新 migration 建立的外鍵／view 依賴先被移除，且角色重複建立不會失敗）。
 func TestFoodCatalogDownUp(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, createTestDatabase(t))
@@ -188,13 +190,37 @@ func TestFoodCatalogDownUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
+
 	dir := filepath.Join("..", "..", "..", "db", "migrations")
-	for _, f := range []string{
-		"000004_food_catalog_fields.down.sql",
-		"000003_food_catalog.down.sql",
-		"000003_food_catalog.up.sql",
-		"000004_food_catalog_fields.up.sql",
-	} {
+	downPaths, err := filepath.Glob(filepath.Join(dir, "*.down.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	upPaths, err := filepath.Glob(filepath.Join(dir, "*.up.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var downs, ups []string
+	for _, p := range downPaths {
+		if base := filepath.Base(p); base >= "000003_" {
+			downs = append(downs, base)
+		}
+	}
+	for _, p := range upPaths {
+		if base := filepath.Base(p); base >= "000003_" {
+			ups = append(ups, base)
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(downs)))
+	sort.Strings(ups)
+
+	if len(downs) == 0 || len(downs) != len(ups) {
+		t.Fatalf("migration 數量不對稱：downs=%v, ups=%v", downs, ups)
+	}
+
+	steps := append(downs, ups...)
+	for _, f := range steps {
 		b, err := os.ReadFile(filepath.Join(dir, f))
 		if err != nil {
 			t.Fatal(err)
@@ -205,6 +231,9 @@ func TestFoodCatalogDownUp(t *testing.T) {
 	}
 	var n int
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM ai_food_items_v1 WHERE data_category IS NULL`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM ai_portion_observations_v1`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 }

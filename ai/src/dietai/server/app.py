@@ -11,15 +11,20 @@ from grpc_health.v1 import health, health_pb2, health_pb2_grpc
 from dietai.devtools.split_guard import DEFAULT_ROOTS, TestSplitHashes
 from dietai.devtools.store import ImageStore
 from dietai.domain.food import FoodCatalog
+from dietai.domain.recognition import VlmClient
 from dietai.label_parsing.ocr import OcrEngine
+from dietai.recognition import PortionCalibrator, PortionObservationStore
 from dietai.server.label import LabelServicer
 from dietai.server.preprocess import PreprocessServicer
+from dietai.server.recognition import RecognitionServicer
 from dietai.server.workbench import WorkbenchServicer
 from dietai.v1 import (
     label_pb2,
     label_pb2_grpc,
     preprocess_pb2,
     preprocess_pb2_grpc,
+    recognition_pb2,
+    recognition_pb2_grpc,
     workbench_pb2,
     workbench_pb2_grpc,
 )
@@ -30,6 +35,7 @@ MAX_MESSAGE_BYTES = 32 * 1024 * 1024
 # 含 package 的完整服務名稱（健康檢查用），由產生的描述取得，避免手寫字串與 proto 不一致
 PREPROCESS_SERVICE = preprocess_pb2.DESCRIPTOR.services_by_name["PreprocessService"].full_name
 LABEL_SERVICE = label_pb2.DESCRIPTOR.services_by_name["LabelService"].full_name
+RECOGNITION_SERVICE = recognition_pb2.DESCRIPTOR.services_by_name["RecognitionService"].full_name
 WORKBENCH_SERVICE = workbench_pb2.DESCRIPTOR.services_by_name["WorkbenchService"].full_name
 
 
@@ -41,6 +47,10 @@ async def create_server(
     test_split_roots: Sequence[Path] = DEFAULT_ROOTS,
     catalog: FoodCatalog | None = None,
     catalog_error: str = "Python 服務未設定唯讀資料庫（DATABASE_URL）",
+    vlm: VlmClient | None = None,
+    vlm_error: str = "未設定 LLM_MODEL 或 LLM_API_KEY",
+    calibrator: PortionCalibrator | None = None,
+    portion_store: PortionObservationStore | None = None,
 ) -> grpc.aio.Server:
     """建立（尚未綁定位址、尚未啟動的）伺服器；須在事件迴圈中呼叫。
 
@@ -66,7 +76,19 @@ async def create_server(
     )
     label = LabelServicer(ocr, store if dev_tools else None, ocr_error)
     label_pb2_grpc.add_LabelServiceServicer_to_server(label, server)
-    serving = [PREPROCESS_SERVICE, LABEL_SERVICE]
+    recognition_pb2_grpc.add_RecognitionServiceServicer_to_server(
+        RecognitionServicer(
+            vlm,
+            catalog,
+            calibrator=calibrator,
+            portion_store=portion_store,
+            store=store if dev_tools else None,
+            vlm_error=vlm_error,
+            catalog_error=catalog_error,
+        ),
+        server,
+    )
+    serving = [PREPROCESS_SERVICE, LABEL_SERVICE, RECOGNITION_SERVICE]
     if dev_tools:
         assert store is not None
         workbench_pb2_grpc.add_WorkbenchServiceServicer_to_server(
