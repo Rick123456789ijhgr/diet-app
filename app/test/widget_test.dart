@@ -92,7 +92,15 @@ void main() {
 
     await tester.tap(find.text('我的 · Profile'));
     await tester.pumpAndSettle();
-    expect(find.text('開發連線設定 · API Endpoint'), findsOneWidget);
+    final endpointHeading = find.text('開發連線設定 · API Endpoint');
+    await tester.dragUntilVisible(
+      endpointHeading,
+      find.byType(ListView),
+      const Offset(0, -200),
+    );
+    await tester.ensureVisible(endpointHeading);
+    await tester.pumpAndSettle();
+    expect(endpointHeading, findsOneWidget);
   });
 
   testWidgets('looks up barcode and toggles nutrition basis', (tester) async {
@@ -167,19 +175,29 @@ void main() {
     await tester.tap(find.text('我的 · Profile'));
     await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.byKey(const Key('api_base_url_input')),
-      'not-a-url',
+    final urlInput = find.byKey(const Key('api_base_url_input'));
+    final urlSave = find.byKey(const Key('api_base_url_save'));
+    await tester.dragUntilVisible(
+      urlSave,
+      find.byType(ListView),
+      const Offset(0, -200),
     );
-    await tester.tap(find.byKey(const Key('api_base_url_save')));
+    await tester.ensureVisible(urlInput);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(urlInput, 'not-a-url');
+    await tester.ensureVisible(urlSave);
+    await tester.pumpAndSettle();
+    await tester.tap(urlSave);
     await tester.pumpAndSettle();
     expect(find.text('請輸入合法的 http:// 或 https:// 網址'), findsOneWidget);
 
-    await tester.enterText(
-      find.byKey(const Key('api_base_url_input')),
-      'http://localhost:8080/',
-    );
-    await tester.tap(find.byKey(const Key('api_base_url_save')));
+    await tester.ensureVisible(urlInput);
+    await tester.pumpAndSettle();
+    await tester.enterText(urlInput, 'http://localhost:8080/');
+    await tester.ensureVisible(urlSave);
+    await tester.pumpAndSettle();
+    await tester.tap(urlSave);
     await tester.pumpAndSettle();
     expect(find.text('已更新 API 位址'), findsOneWidget);
 

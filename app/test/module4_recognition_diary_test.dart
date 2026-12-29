@@ -298,6 +298,7 @@ void main() {
       await tester.pumpAndSettle();
       final recCard = find.byKey(const Key('open_food_recognition_card'));
       await tester.ensureVisible(recCard);
+      await tester.pumpAndSettle();
       await tester.tap(recCard);
       await tester.pumpAndSettle();
 
@@ -321,9 +322,11 @@ void main() {
       // 4. 修改確認克數為 150 並送出確認儲存
       final gramsField = find.byKey(const Key('candidate_grams_0'));
       await tester.ensureVisible(gramsField);
+      await tester.pumpAndSettle();
       await tester.enterText(gramsField, '150');
       final saveButton = find.byKey(const Key('confirm_save_diary_button'));
       await tester.ensureVisible(saveButton);
+      await tester.pumpAndSettle();
       await tester.tap(saveButton);
       await tester.pumpAndSettle();
 
@@ -394,6 +397,7 @@ void main() {
       await tester.pumpAndSettle();
       final recCard = find.byKey(const Key('open_food_recognition_card'));
       await tester.ensureVisible(recCard);
+      await tester.pumpAndSettle();
       await tester.tap(recCard);
       await tester.pumpAndSettle();
 
@@ -405,12 +409,14 @@ void main() {
       // 修改品名：應自動解除原 itemKind/itemId 綁定並顯示還原按鈕
       final nameField = find.byKey(const Key('candidate_name_0'));
       await tester.ensureVisible(nameField);
+      await tester.pumpAndSettle();
       await tester.enterText(nameField, '香煎雞腿排');
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('restore_binding_0')), findsOneWidget);
 
       final saveButton = find.byKey(const Key('confirm_save_diary_button'));
       await tester.ensureVisible(saveButton);
+      await tester.pumpAndSettle();
       await tester.tap(saveButton);
       await tester.pumpAndSettle();
 
@@ -488,7 +494,13 @@ void main() {
     await tester.pumpAndSettle();
 
     final logBtn = find.byKey(const Key('barcode_log_to_diary_button'));
+    await tester.dragUntilVisible(
+      logBtn,
+      find.byType(ListView),
+      const Offset(0, -200),
+    );
     await tester.ensureVisible(logBtn);
+    await tester.pumpAndSettle();
     await tester.tap(logBtn);
     await tester.pumpAndSettle();
 
