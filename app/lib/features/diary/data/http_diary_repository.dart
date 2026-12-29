@@ -70,6 +70,50 @@ class HttpDiaryRepository implements DiaryRepository {
     return _parseEntry(json);
   }
 
+  @override
+  Future<DiaryEntry> updateEntry(
+    String entryId,
+    UpdateDiaryEntryInput input,
+  ) async {
+    final body = <String, dynamic>{
+      'items': [
+        for (final item in input.items)
+          <String, dynamic>{
+            'display_name': item.displayName.trim(),
+            'confirmed_grams': item.confirmedGrams.trim(),
+            if (item.itemKind != null && item.itemId != null) ...{
+              'item_kind': item.itemKind,
+              'item_id': item.itemId,
+            },
+            if (item.predictedGrams != null &&
+                item.predictedGrams!.trim().isNotEmpty)
+              'predicted_grams': item.predictedGrams!.trim(),
+          },
+      ],
+    };
+    if (input.eatenAt != null) {
+      body['eaten_at'] = input.eatenAt!.toUtc().toIso8601String();
+    }
+    if (input.mealType != null) {
+      body['meal_type'] = input.mealType!.apiValue;
+    }
+    if (input.note != null) {
+      body['note'] = input.note!.trim();
+    }
+    final json = await _client.patchJson(
+      '/diary/entries/${Uri.encodeComponent(entryId)}',
+      body,
+    );
+    return _parseEntry(json);
+  }
+
+  @override
+  Future<void> deleteEntry(String entryId) async {
+    await _client.deleteNoContent(
+      '/diary/entries/${Uri.encodeComponent(entryId)}',
+    );
+  }
+
   DiaryEntry _parseEntry(Map<String, dynamic> json) {
     final rawItems = json['items'] as List<dynamic>? ?? const [];
     return DiaryEntry(

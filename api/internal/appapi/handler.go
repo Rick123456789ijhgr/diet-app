@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
@@ -37,9 +38,15 @@ type BarcodeLookup interface {
 	Lookup(ctx context.Context, code string) (product.Product, error)
 }
 
-// JobService 是長時間任務查詢介面；正式實作為 *job.Service。
+// CatalogSearcher 是食物與產品目錄搜尋介面；正式實作為 *product.ItemService。
+type CatalogSearcher interface {
+	Search(ctx context.Context, filter product.SearchFilter) (product.SearchResult, error)
+}
+
+// JobService 是長時間任務查詢與 SSE 訂閱介面；正式實作為 *job.Service。
 type JobService interface {
 	GetForUser(ctx context.Context, id, userID string) (job.Job, error)
+	SubscribeForUser(ctx context.Context, id, userID string) (job.Job, <-chan job.Job, func(), error)
 }
 
 // RecognitionService 是模組四食物照片辨識服務介面；正式實作為 *recognition.Service。
@@ -50,6 +57,8 @@ type RecognitionService interface {
 // DiaryService 是飲食紀錄服務介面；正式實作為 *diary.Service。
 type DiaryService interface {
 	CreateEntry(ctx context.Context, in diary.CreateEntryInput) (diary.Entry, error)
+	UpdateEntry(ctx context.Context, in diary.UpdateEntryInput) (diary.Entry, error)
+	DeleteEntry(ctx context.Context, userID, entryID string) error
 	ListEntries(ctx context.Context, userID string, opts diary.ListOptions) ([]diary.Entry, error)
 }
 
@@ -57,6 +66,7 @@ type DiaryService interface {
 type Options struct {
 	Auth        AuthService
 	Barcode     BarcodeLookup
+	Catalog     CatalogSearcher
 	Jobs        JobService
 	Recognition RecognitionService
 	Diary       DiaryService
@@ -74,12 +84,16 @@ type tokenKey struct{}
 
 // protectedOperations 列出必須提供合法 Bearer Token 的 OpenAPI operationID。
 var protectedOperations = map[string]bool{
-	"Logout":           true,
-	"GetCurrentUser":   true,
-	"RecognizeFood":    true,
-	"GetJob":           true,
-	"ListDiaryEntries": true,
-	"CreateDiaryEntry": true,
+	"Logout":             true,
+	"GetCurrentUser":     true,
+	"SearchCatalogItems": true,
+	"RecognizeFood":      true,
+	"GetJob":             true,
+	"StreamJobEvents":    true,
+	"ListDiaryEntries":   true,
+	"CreateDiaryEntry":   true,
+	"UpdateDiaryEntry":   true,
+	"DeleteDiaryEntry":   true,
 }
 
 // Register 把 APP API 的路由註冊到 mux（含 GET /healthz）。
@@ -91,6 +105,7 @@ func Register(mux *http.ServeMux, opts Options) {
 	h := &handler{
 		auth:        opts.Auth,
 		barcode:     opts.Barcode,
+		catalog:     opts.Catalog,
 		jobs:        opts.Jobs,
 		recognition: opts.Recognition,
 		diary:       opts.Diary,
@@ -161,6 +176,7 @@ func extractBearerToken(header string) string {
 type handler struct {
 	auth        AuthService
 	barcode     BarcodeLookup
+	catalog     CatalogSearcher
 	jobs        JobService
 	recognition RecognitionService
 	diary       DiaryService
@@ -288,6 +304,70 @@ func (h *handler) GetJob(ctx context.Context, req api.GetJobRequestObject) (api.
 	return api.GetJob200JSONResponse(apiJob), nil
 }
 
+// StreamJobEvents 以 SSE 訂閱屬於目前登入者的長時間任務狀態更新。
+func (h *handler) StreamJobEvents(ctx context.Context, req api.StreamJobEventsRequestObject) (api.StreamJobEventsResponseObject, error) {
+	if h.jobs == nil {
+		return nil, errDBUnavailable
+	}
+	user, ok := auth.UserFrom(ctx)
+	if !ok {
+		return nil, errUnauthenticated
+	}
+	initial, updates, unsub, err := h.jobs.SubscribeForUser(ctx, req.Id.String(), user.ID)
+	if errors.Is(err, job.ErrNotFound) {
+		return api.StreamJobEvents404JSONResponse(errBody("JOB_NOT_FOUND", "找不到指定的任務", "id")), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return jobSSEResponse{
+		ctx:     ctx,
+		initial: initial,
+		updates: updates,
+		unsub:   unsub,
+	}, nil
+}
+
+// SearchCatalogItems 搜尋產品與食藥署食物，供 APP 確認修正頁重新綁定資料庫品項。
+func (h *handler) SearchCatalogItems(ctx context.Context, req api.SearchCatalogItemsRequestObject) (api.SearchCatalogItemsResponseObject, error) {
+	if h.catalog == nil {
+		return nil, errDBUnavailable
+	}
+	filter := product.SearchFilter{Limit: 20}
+	if req.Params.Q != nil {
+		q := strings.TrimSpace(*req.Params.Q)
+		if len([]rune(q)) > 100 {
+			return api.SearchCatalogItems400JSONResponse(errBody("INVALID_REQUEST", "q 最多 100 個字元", "q")), nil
+		}
+		filter.Query = q
+	}
+	if req.Params.Kind != nil {
+		if !req.Params.Kind.Valid() {
+			return api.SearchCatalogItems400JSONResponse(errBody("INVALID_REQUEST", "kind 必須為 product 或 food", "kind")), nil
+		}
+		filter.Kind = product.ItemKind(*req.Params.Kind)
+	}
+	if req.Params.Limit != nil {
+		if *req.Params.Limit < 1 || *req.Params.Limit > 50 {
+			return api.SearchCatalogItems400JSONResponse(errBody("INVALID_REQUEST", "limit 須介於 1 與 50 之間", "limit")), nil
+		}
+		filter.Limit = *req.Params.Limit
+	}
+	res, err := h.catalog.Search(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]api.CatalogSearchItem, 0, len(res.Items))
+	for _, it := range res.Items {
+		apiItem, err := toAPICatalogSearchItem(it)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, apiItem)
+	}
+	return api.SearchCatalogItems200JSONResponse{Items: items, Total: res.Total}, nil
+}
+
 // CreateDiaryEntry 接收使用者確認後的食物清單，由 Go 計算營養素並寫入飲食紀錄。
 func (h *handler) CreateDiaryEntry(ctx context.Context, req api.CreateDiaryEntryRequestObject) (api.CreateDiaryEntryResponseObject, error) {
 	if h.diary == nil {
@@ -403,6 +483,93 @@ func (h *handler) ListDiaryEntries(ctx context.Context, req api.ListDiaryEntries
 	return api.ListDiaryEntries200JSONResponse(out), nil
 }
 
+// UpdateDiaryEntry 修改目前登入者的指定飲食紀錄，並由 Go 重新依資料庫計算八項營養素。
+func (h *handler) UpdateDiaryEntry(ctx context.Context, req api.UpdateDiaryEntryRequestObject) (api.UpdateDiaryEntryResponseObject, error) {
+	if h.diary == nil {
+		return nil, errDBUnavailable
+	}
+	user, ok := auth.UserFrom(ctx)
+	if !ok {
+		return nil, errUnauthenticated
+	}
+	if req.Body == nil || len(req.Body.Items) == 0 {
+		return api.UpdateDiaryEntry400JSONResponse(errBody("INVALID_REQUEST", "items 不可為空", "items")), nil
+	}
+	in := diary.UpdateEntryInput{
+		UserID:  user.ID,
+		EntryID: req.Id.String(),
+		EatenAt: req.Body.EatenAt,
+		Note:    req.Body.Note,
+		Items:   make([]diary.CreateItemInput, 0, len(req.Body.Items)),
+	}
+	if req.Body.MealType != nil {
+		in.MealType = diary.MealType(*req.Body.MealType)
+	}
+	for i, it := range req.Body.Items {
+		ci := diary.CreateItemInput{
+			DisplayName:    it.DisplayName,
+			ConfirmedGrams: it.ConfirmedGrams,
+		}
+		if it.PredictedGrams != nil {
+			ci.PredictedGrams = *it.PredictedGrams
+		}
+		if (it.ItemKind == nil) != (it.ItemId == nil) {
+			return api.UpdateDiaryEntry400JSONResponse(
+				errBody("INVALID_REQUEST", "item_kind 與 item_id 須同時提供或同時省略", fmt.Sprintf("items[%d]", i)),
+			), nil
+		}
+		if it.ItemKind != nil && it.ItemId != nil {
+			ci.ItemRef = &product.ItemRef{
+				Kind: product.ItemKind(*it.ItemKind),
+				ID:   it.ItemId.String(),
+			}
+		}
+		in.Items = append(in.Items, ci)
+	}
+
+	entry, err := h.diary.UpdateEntry(ctx, in)
+	var ve *diary.ValidationError
+	switch {
+	case err == nil:
+		out, err := toAPIDiaryEntry(entry)
+		if err != nil {
+			return nil, err
+		}
+		return api.UpdateDiaryEntry200JSONResponse(out), nil
+	case errors.Is(err, diary.ErrNotFound):
+		return api.UpdateDiaryEntry404JSONResponse(errBody("ENTRY_NOT_FOUND", "找不到指定的飲食紀錄", "id")), nil
+	case errors.As(err, &ve):
+		return api.UpdateDiaryEntry400JSONResponse(errBody("INVALID_REQUEST", ve.Message, ve.Field)), nil
+	case errors.Is(err, diary.ErrItemNotFound):
+		return api.UpdateDiaryEntry400JSONResponse(errBody("ITEM_NOT_FOUND", err.Error(), "items")), nil
+	default:
+		return nil, err
+	}
+}
+
+// DeleteDiaryEntry 刪除目前登入者的指定飲食紀錄。
+func (h *handler) DeleteDiaryEntry(ctx context.Context, req api.DeleteDiaryEntryRequestObject) (api.DeleteDiaryEntryResponseObject, error) {
+	if h.diary == nil {
+		return nil, errDBUnavailable
+	}
+	user, ok := auth.UserFrom(ctx)
+	if !ok {
+		return nil, errUnauthenticated
+	}
+	err := h.diary.DeleteEntry(ctx, user.ID, req.Id.String())
+	var ve *diary.ValidationError
+	switch {
+	case err == nil:
+		return api.DeleteDiaryEntry204Response{}, nil
+	case errors.Is(err, diary.ErrNotFound):
+		return api.DeleteDiaryEntry404JSONResponse(errBody("ENTRY_NOT_FOUND", "找不到指定的飲食紀錄", "id")), nil
+	case errors.As(err, &ve):
+		return api.DeleteDiaryEntry400JSONResponse(errBody("INVALID_REQUEST", ve.Message, ve.Field)), nil
+	default:
+		return nil, err
+	}
+}
+
 func (h *handler) GetProductByBarcode(ctx context.Context, req api.GetProductByBarcodeRequestObject) (api.GetProductByBarcodeResponseObject, error) {
 	if h.barcode == nil {
 		return nil, errDBUnavailable
@@ -513,6 +680,96 @@ func toAPIJob(j job.Job) (api.Job, error) {
 		out.Result = &res
 	}
 	return out, nil
+}
+
+func toAPICatalogSearchItem(it product.Item) (api.CatalogSearchItem, error) {
+	var id openapi_types.UUID
+	if err := id.UnmarshalText([]byte(it.Ref.ID)); err != nil {
+		return api.CatalogSearchItem{}, fmt.Errorf("appapi: 品項 ID %q 不是 UUID: %w", it.Ref.ID, err)
+	}
+	out := api.CatalogSearchItem{
+		Kind:        api.CatalogSearchItemKind(it.Ref.Kind),
+		Id:          id,
+		Name:        it.Name,
+		Brand:       optional(it.Brand),
+		Category:    optional(it.Category),
+		Unit:        api.CatalogSearchItemUnit(it.Unit),
+		ServingSize: optional(it.ServingSize),
+		EnergyKcal:  optional(it.Per100.EnergyKcal),
+		ProteinG:    optional(it.Per100.ProteinG),
+	}
+	if it.Per100Source != "" {
+		src := api.CatalogSearchItemPer100Source(it.Per100Source)
+		out.Per100Source = &src
+	}
+	return out, nil
+}
+
+const sseKeepaliveInterval = 15 * time.Second
+
+type jobSSEResponse struct {
+	ctx     context.Context
+	initial job.Job
+	updates <-chan job.Job
+	unsub   func()
+}
+
+func (r jobSSEResponse) VisitStreamJobEventsResponse(w http.ResponseWriter) error {
+	defer r.unsub()
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	rc := http.NewResponseController(w)
+	writeEvent := func(j job.Job) error {
+		apiJob, err := toAPIJob(j)
+		if err != nil {
+			return err
+		}
+		b, err := json.Marshal(apiJob)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "event: job\ndata: %s\n\n", b); err != nil {
+			return err
+		}
+		_ = rc.Flush()
+		return nil
+	}
+
+	if err := writeEvent(r.initial); err != nil {
+		return err
+	}
+	if r.initial.Status.IsTerminal() {
+		return nil
+	}
+
+	ticker := time.NewTicker(sseKeepaliveInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-r.ctx.Done():
+			return nil
+		case j, ok := <-r.updates:
+			if !ok {
+				return nil
+			}
+			if err := writeEvent(j); err != nil {
+				return err
+			}
+			if j.Status.IsTerminal() {
+				return nil
+			}
+		case <-ticker.C:
+			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+				return err
+			}
+			_ = rc.Flush()
+		}
+	}
 }
 
 func toAPIDiaryEntry(e diary.Entry) (api.DiaryEntry, error) {

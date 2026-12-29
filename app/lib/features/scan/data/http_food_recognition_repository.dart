@@ -35,6 +35,17 @@ class HttpFoodRecognitionRepository implements FoodRecognitionRepository {
     return _parseJob(json);
   }
 
+  @override
+  Stream<RecognitionJob> watchJobEvents(String jobId) async* {
+    final path = '/jobs/${Uri.encodeComponent(jobId)}/events';
+    await for (final data in _client.getSseDataEvents(path)) {
+      final decoded = jsonDecode(data);
+      if (decoded is Map<String, dynamic>) {
+        yield _parseJob(decoded);
+      }
+    }
+  }
+
   RecognitionJob _parseJob(Map<String, dynamic> json) {
     final rawResult = json['result'];
     return RecognitionJob(

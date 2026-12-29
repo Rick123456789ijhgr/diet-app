@@ -17,6 +17,11 @@ const (
 	StatusFailed    Status = "failed"
 )
 
+// IsTerminal 回報任務是否已進入終態（succeeded 或 failed）。
+func (s Status) IsTerminal() bool {
+	return s == StatusSucceeded || s == StatusFailed
+}
+
 var (
 	// ErrNotFound 表示找不到指定的任務 ID，或該任務不屬於目前使用者。
 	ErrNotFound = errors.New("job: 找不到任務")

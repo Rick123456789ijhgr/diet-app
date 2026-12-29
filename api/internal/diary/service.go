@@ -73,75 +73,9 @@ func (s *Service) CreateEntry(ctx context.Context, in CreateEntryInput) (Entry, 
 		eatenAt = s.now()
 	}
 
-	// 同筆紀錄內多個項目參照同一品項時只查一次資料庫，避免重複查詢
-	itemCache := make(map[product.ItemRef]product.Item)
-
-	built := make([]EntryItem, 0, len(in.Items))
-	for i, it := range in.Items {
-		name := strings.TrimSpace(it.DisplayName)
-		if name == "" {
-			return Entry{}, &ValidationError{Field: fmt.Sprintf("items[%d].display_name", i), Message: "品名不可為空"}
-		}
-		confStr := strings.TrimSpace(it.ConfirmedGrams)
-		grams, err := parsePositiveDecimal(confStr)
-		if err != nil {
-			return Entry{}, &ValidationError{
-				Field:   fmt.Sprintf("items[%d].confirmed_grams", i),
-				Message: "確認克數須為大於 0 且不超過 100000 的十進位數字",
-			}
-		}
-		predStr := strings.TrimSpace(it.PredictedGrams)
-		if predStr != "" {
-			if _, err := parsePositiveDecimal(predStr); err != nil {
-				return Entry{}, &ValidationError{
-					Field:   fmt.Sprintf("items[%d].predicted_grams", i),
-					Message: "估計克數須為大於 0 且不超過 100000 的十進位數字",
-				}
-			}
-		}
-
-		ei := EntryItem{
-			ID:             uuid.NewString(),
-			ItemRef:        it.ItemRef,
-			DisplayName:    name,
-			PredictedGrams: predStr,
-			ConfirmedGrams: confStr,
-		}
-
-		if it.ItemRef != nil {
-			if it.ItemRef.Kind != product.KindProduct && it.ItemRef.Kind != product.KindFood {
-				return Entry{}, &ValidationError{
-					Field:   fmt.Sprintf("items[%d].item_kind", i),
-					Message: fmt.Sprintf("不支援的品項種類：%s", it.ItemRef.Kind),
-				}
-			}
-			if _, err := uuid.Parse(it.ItemRef.ID); err != nil {
-				return Entry{}, &ValidationError{
-					Field:   fmt.Sprintf("items[%d].item_id", i),
-					Message: "item_id 須為合法 UUID",
-				}
-			}
-			if s.items == nil {
-				return Entry{}, fmt.Errorf("diary: 未設定品項查詢服務")
-			}
-			dbItem, ok := itemCache[*it.ItemRef]
-			if !ok {
-				dbItem, err = s.items.Item(ctx, *it.ItemRef)
-				if err != nil {
-					if errors.Is(err, product.ErrNotFound) {
-						return Entry{}, fmt.Errorf("%w (%s/%s)", ErrItemNotFound, it.ItemRef.Kind, it.ItemRef.ID)
-					}
-					return Entry{}, fmt.Errorf("diary: 查詢品項失敗: %w", err)
-				}
-				itemCache[*it.ItemRef] = dbItem
-			}
-			if dbItem.Per100Source != "" {
-				if err := applyNutrients(&ei, dbItem.Per100, grams); err != nil {
-					return Entry{}, fmt.Errorf("diary: 計算營養素失敗: %w", err)
-				}
-			}
-		}
-		built = append(built, ei)
+	built, err := s.buildItems(ctx, in.Items)
+	if err != nil {
+		return Entry{}, err
 	}
 
 	entry := Entry{
@@ -162,6 +96,156 @@ func (s *Service) CreateEntry(ctx context.Context, in CreateEntryInput) (Entry, 
 		return Entry{}, fmt.Errorf("diary: 儲存飲食紀錄失敗: %w", err)
 	}
 	return entry, nil
+}
+
+// UpdateEntry 驗證擁有權與輸入，依資料庫每 100 含量與確認克數重新計算八項營養素並寫回。
+func (s *Service) UpdateEntry(ctx context.Context, in UpdateEntryInput) (Entry, error) {
+	userID := strings.TrimSpace(in.UserID)
+	if _, err := uuid.Parse(userID); err != nil {
+		return Entry{}, &ValidationError{Field: "user_id", Message: "使用者識別碼無效"}
+	}
+	entryID := strings.TrimSpace(in.EntryID)
+	if _, err := uuid.Parse(entryID); err != nil {
+		return Entry{}, &ValidationError{Field: "id", Message: "紀錄識別碼無效"}
+	}
+	if len(in.Items) == 0 {
+		return Entry{}, &ValidationError{Field: "items", Message: "至少須包含一筆食物項目"}
+	}
+	if len(in.Items) > MaxItemsPerEntry {
+		return Entry{}, &ValidationError{
+			Field:   "items",
+			Message: fmt.Sprintf("單筆飲食紀錄最多包含 %d 項食物", MaxItemsPerEntry),
+		}
+	}
+	if in.MealType != "" && !validMealType(in.MealType) {
+		return Entry{}, &ValidationError{Field: "meal_type", Message: fmt.Sprintf("不支援的餐別：%s", in.MealType)}
+	}
+
+	existing, err := s.store.GetEntry(ctx, entryID, userID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return Entry{}, ErrNotFound
+		}
+		return Entry{}, fmt.Errorf("diary: 查詢飲食紀錄失敗: %w", err)
+	}
+
+	built, err := s.buildItems(ctx, in.Items)
+	if err != nil {
+		return Entry{}, err
+	}
+
+	updated := existing
+	if in.EatenAt != nil && !in.EatenAt.IsZero() {
+		updated.EatenAt = *in.EatenAt
+	}
+	if in.MealType != "" {
+		updated.MealType = in.MealType
+	}
+	if in.Note != nil {
+		updated.Note = strings.TrimSpace(*in.Note)
+	}
+	updated.Items = built
+
+	if err := s.store.UpdateEntry(ctx, updated); err != nil {
+		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrItemNotFound) {
+			return Entry{}, err
+		}
+		return Entry{}, fmt.Errorf("diary: 更新飲食紀錄失敗: %w", err)
+	}
+	return updated, nil
+}
+
+// DeleteEntry 刪除屬於指定使用者的飲食紀錄；不存在或非本人所有時回傳 ErrNotFound。
+func (s *Service) DeleteEntry(ctx context.Context, userID, entryID string) error {
+	uid := strings.TrimSpace(userID)
+	if _, err := uuid.Parse(uid); err != nil {
+		return &ValidationError{Field: "user_id", Message: "使用者識別碼無效"}
+	}
+	eid := strings.TrimSpace(entryID)
+	if _, err := uuid.Parse(eid); err != nil {
+		return &ValidationError{Field: "id", Message: "紀錄識別碼無效"}
+	}
+	if err := s.store.DeleteEntry(ctx, eid, uid); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("diary: 刪除飲食紀錄失敗: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) buildItems(ctx context.Context, rawItems []CreateItemInput) ([]EntryItem, error) {
+	// 同筆紀錄內多個項目參照同一品項時只查一次資料庫，避免重複查詢
+	itemCache := make(map[product.ItemRef]product.Item)
+
+	built := make([]EntryItem, 0, len(rawItems))
+	for i, it := range rawItems {
+		name := strings.TrimSpace(it.DisplayName)
+		if name == "" {
+			return nil, &ValidationError{Field: fmt.Sprintf("items[%d].display_name", i), Message: "品名不可為空"}
+		}
+		confStr := strings.TrimSpace(it.ConfirmedGrams)
+		grams, err := parsePositiveDecimal(confStr)
+		if err != nil {
+			return nil, &ValidationError{
+				Field:   fmt.Sprintf("items[%d].confirmed_grams", i),
+				Message: "確認克數須為大於 0 且不超過 100000 的十進位數字",
+			}
+		}
+		predStr := strings.TrimSpace(it.PredictedGrams)
+		if predStr != "" {
+			if _, err := parsePositiveDecimal(predStr); err != nil {
+				return nil, &ValidationError{
+					Field:   fmt.Sprintf("items[%d].predicted_grams", i),
+					Message: "估計克數須為大於 0 且不超過 100000 的十進位數字",
+				}
+			}
+		}
+
+		ei := EntryItem{
+			ID:             uuid.NewString(),
+			ItemRef:        it.ItemRef,
+			DisplayName:    name,
+			PredictedGrams: predStr,
+			ConfirmedGrams: confStr,
+		}
+
+		if it.ItemRef != nil {
+			if it.ItemRef.Kind != product.KindProduct && it.ItemRef.Kind != product.KindFood {
+				return nil, &ValidationError{
+					Field:   fmt.Sprintf("items[%d].item_kind", i),
+					Message: fmt.Sprintf("不支援的品項種類：%s", it.ItemRef.Kind),
+				}
+			}
+			if _, err := uuid.Parse(it.ItemRef.ID); err != nil {
+				return nil, &ValidationError{
+					Field:   fmt.Sprintf("items[%d].item_id", i),
+					Message: "item_id 須為合法 UUID",
+				}
+			}
+			if s.items == nil {
+				return nil, fmt.Errorf("diary: 未設定品項查詢服務")
+			}
+			dbItem, ok := itemCache[*it.ItemRef]
+			if !ok {
+				dbItem, err = s.items.Item(ctx, *it.ItemRef)
+				if err != nil {
+					if errors.Is(err, product.ErrNotFound) {
+						return nil, fmt.Errorf("%w (%s/%s)", ErrItemNotFound, it.ItemRef.Kind, it.ItemRef.ID)
+					}
+					return nil, fmt.Errorf("diary: 查詢品項失敗: %w", err)
+				}
+				itemCache[*it.ItemRef] = dbItem
+			}
+			if dbItem.Per100Source != "" {
+				if err := applyNutrients(&ei, dbItem.Per100, grams); err != nil {
+					return nil, fmt.Errorf("diary: 計算營養素失敗: %w", err)
+				}
+			}
+		}
+		built = append(built, ei)
+	}
+	return built, nil
 }
 
 // ListEntries 依使用者與時間範圍查詢飲食紀錄；強制要求合法的 userID（fail-closed）。

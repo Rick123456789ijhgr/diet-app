@@ -150,3 +150,54 @@ func TestServiceConcurrencyLimitAndGracefulShutdown(t *testing.T) {
 		t.Fatalf("Shutdown 後 j1 應已完成，實際 %+v err=%v", got, err)
 	}
 }
+
+func TestSubscribeForUserStreamsUntilTerminalAndIsolatesUsers(t *testing.T) {
+	svc := NewService(NewMemoryStore())
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = svc.Shutdown(ctx)
+	})
+
+	release := make(chan struct{})
+	j, err := svc.Submit(context.Background(), jobUserA, "food_recognition", func(context.Context) (any, error) {
+		<-release
+		return map[string]string{"ok": "yes"}, nil
+	})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+
+	// 非擁有者無法訂閱
+	if _, _, _, err := svc.SubscribeForUser(context.Background(), j.ID, jobUserB); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("跨使用者訂閱預期 ErrNotFound，實際 %v", err)
+	}
+
+	initial, updates, unsub, err := svc.SubscribeForUser(context.Background(), j.ID, jobUserA)
+	if err != nil {
+		t.Fatalf("SubscribeForUser: %v", err)
+	}
+	defer unsub()
+	if initial.ID != j.ID {
+		t.Fatalf("initial.ID = %q, want %q", initial.ID, j.ID)
+	}
+
+	close(release)
+	var final Job
+	for u := range updates {
+		final = u
+	}
+	if final.Status != StatusSucceeded {
+		t.Fatalf("預期最終狀態 succeeded，實際 %+v", final)
+	}
+
+	// 已進入終態後再訂閱應直接回傳終態與已關閉的 channel
+	doneInit, doneCh, doneUnsub, err := svc.SubscribeForUser(context.Background(), j.ID, jobUserA)
+	if err != nil || doneInit.Status != StatusSucceeded {
+		t.Fatalf("終態重訂閱異常: %+v err=%v", doneInit, err)
+	}
+	defer doneUnsub()
+	if _, open := <-doneCh; open {
+		t.Fatal("終態重訂閱的 channel 應已關閉")
+	}
+}

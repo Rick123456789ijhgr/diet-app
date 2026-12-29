@@ -10,7 +10,9 @@ import '../../../core/api/api_exception.dart';
 import '../../../core/auth/auth_state.dart';
 import '../../diary/data/http_diary_repository.dart';
 import '../../diary/domain/diary_entry.dart';
+import '../data/http_catalog_repository.dart';
 import '../data/http_food_recognition_repository.dart';
+import '../domain/catalog_item.dart';
 import '../domain/food_recognition.dart';
 
 /// 預設照片選取器：允許輸入本機 JPEG/PNG 檔案路徑，並在除錯模式下提供極小合法 JPEG 測試樣本。
@@ -283,9 +285,9 @@ class _EditableCandidate {
 
   final TextEditingController nameController;
   final TextEditingController gramsController;
-  final String? itemKind;
-  final String? itemId;
-  final String? originalMatchedName;
+  String? itemKind;
+  String? itemId;
+  String? originalMatchedName;
   final String? predictedGrams;
   final RecognizedFoodItem? sourceItem;
 
@@ -297,6 +299,13 @@ class _EditableCandidate {
     final orig = originalMatchedName?.trim();
     if (orig == null || orig.isEmpty) return true;
     return nameController.text.trim() == orig;
+  }
+
+  void bindCatalogItem(CatalogSearchItem item) {
+    itemKind = item.kind;
+    itemId = item.id;
+    originalMatchedName = item.name;
+    nameController.text = item.name;
   }
 
   void dispose() {
@@ -394,7 +403,7 @@ class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage> {
       if (submitted.status.isTerminal) {
         _applyJobResult(submitted);
       } else {
-        await _pollJobUntilDone(submitted.id, epoch);
+        await _watchOrPollJob(submitted.id, epoch);
       }
     } on ApiException catch (e) {
       if (!mounted || epoch != _pollEpoch) return;
@@ -412,6 +421,40 @@ class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage> {
         _errorMessage = '送出食物辨識失敗，請稍後再試。';
       });
     }
+  }
+
+  /// 優先以 SSE（`GET /jobs/{id}/events`）接收即時進度；斷線或未達終態時自動退回 `GET /jobs/{id}` 輪詢。
+  Future<void> _watchOrPollJob(String jobId, int epoch) async {
+    setState(() => _isPolling = true);
+    final repo = ref.read(foodRecognitionRepositoryProvider);
+
+    try {
+      await for (final current in repo.watchJobEvents(jobId)) {
+        if (!mounted || epoch != _pollEpoch) return;
+        setState(() => _job = current);
+        if (current.status.isTerminal) {
+          setState(() => _isPolling = false);
+          _applyJobResult(current);
+          return;
+        }
+      }
+    } on ApiException catch (e) {
+      if (!mounted || epoch != _pollEpoch) return;
+      if (e.statusCode == 401) {
+        ref.read(authStateProvider.notifier).clearExpiredSession(e.message);
+        setState(() {
+          _isPolling = false;
+          _errorMessage = e.message;
+        });
+        return;
+      }
+      // 其他 SSE 連線錯誤退回輪詢補齊結果（app/CLAUDE.md）。
+    } on Exception {
+      if (!mounted || epoch != _pollEpoch) return;
+    }
+
+    if (!mounted || epoch != _pollEpoch) return;
+    await _pollJobUntilDone(jobId, epoch);
   }
 
   Future<void> _pollJobUntilDone(String jobId, int epoch) async {
@@ -464,7 +507,20 @@ class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage> {
     if (job == null) return;
     final epoch = ++_pollEpoch;
     setState(() => _errorMessage = null);
-    await _pollJobUntilDone(job.id, epoch);
+    await _watchOrPollJob(job.id, epoch);
+  }
+
+  Future<void> _openCatalogSearchDialog(int index) async {
+    if (index < 0 || index >= _candidates.length) return;
+    final initialQuery = _candidates[index].nameController.text.trim();
+    final selected = await showDialog<CatalogSearchItem>(
+      context: context,
+      builder: (_) => _CatalogSearchDialog(initialQuery: initialQuery),
+    );
+    if (!mounted || selected == null || index >= _candidates.length) return;
+    setState(() {
+      _candidates[index].bindCatalogItem(selected);
+    });
   }
 
   void _applyJobResult(RecognitionJob job) {
@@ -719,6 +775,7 @@ class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage> {
               isSaving: _isSaving,
               onAddManual: _addManualCandidate,
               onRemove: _removeCandidate,
+              onMatchCatalog: _openCatalogSearchDialog,
               onCandidateChanged: () => setState(() {}),
               onConfirm: _confirmAndSave,
             ),
@@ -825,6 +882,7 @@ class _ConfirmationSection extends StatelessWidget {
     required this.isSaving,
     required this.onAddManual,
     required this.onRemove,
+    required this.onMatchCatalog,
     required this.onCandidateChanged,
     required this.onConfirm,
   });
@@ -836,6 +894,7 @@ class _ConfirmationSection extends StatelessWidget {
   final bool isSaving;
   final VoidCallback onAddManual;
   final ValueChanged<int> onRemove;
+  final ValueChanged<int> onMatchCatalog;
   final VoidCallback onCandidateChanged;
   final VoidCallback onConfirm;
 
@@ -900,6 +959,7 @@ class _ConfirmationSection extends StatelessWidget {
                 candidate: candidates[i],
                 enabled: !isSaving,
                 onChanged: onCandidateChanged,
+                onMatchCatalog: () => onMatchCatalog(i),
                 onRemove: () => onRemove(i),
               ),
             ],
@@ -933,6 +993,7 @@ class _CandidateEditorTile extends StatelessWidget {
     required this.candidate,
     required this.enabled,
     required this.onChanged,
+    required this.onMatchCatalog,
     required this.onRemove,
   });
 
@@ -940,6 +1001,7 @@ class _CandidateEditorTile extends StatelessWidget {
   final _EditableCandidate candidate;
   final bool enabled;
   final VoidCallback onChanged;
+  final VoidCallback onMatchCatalog;
   final VoidCallback onRemove;
 
   @override
@@ -1054,8 +1116,163 @@ class _CandidateEditorTile extends StatelessWidget {
               labelText: '確認克數 (g) · Confirmed Grams',
             ),
           ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              key: Key('match_catalog_$index'),
+              onPressed: enabled ? onMatchCatalog : null,
+              icon: const Icon(Icons.search, size: 18),
+              label: const Text('搜尋對齊資料庫 · Match DB'),
+            ),
+          ),
         ],
       ),
+    );
+  }
+}
+
+class _CatalogSearchDialog extends ConsumerStatefulWidget {
+  const _CatalogSearchDialog({required this.initialQuery});
+
+  final String initialQuery;
+
+  @override
+  ConsumerState<_CatalogSearchDialog> createState() =>
+      _CatalogSearchDialogState();
+}
+
+class _CatalogSearchDialogState extends ConsumerState<_CatalogSearchDialog> {
+  late final TextEditingController _queryController;
+  List<CatalogSearchItem> _results = const [];
+  bool _isLoading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _queryController = TextEditingController(text: widget.initialQuery);
+    unawaited(_search());
+  }
+
+  @override
+  void dispose() {
+    _queryController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+    try {
+      final items = await ref
+          .read(catalogRepositoryProvider)
+          .search(query: _queryController.text.trim());
+      if (!mounted) return;
+      setState(() {
+        _results = items;
+        _isLoading = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = e.message;
+      });
+    } on Exception {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = '搜尋食物清單失敗，請稍後再試。';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('搜尋食物資料庫 · Search Catalog'),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('catalog_search_input'),
+                    controller: _queryController,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => _search(),
+                    decoration: const InputDecoration(
+                      labelText: '品名／別名／品牌 · Keyword',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  key: const Key('catalog_search_submit'),
+                  tooltip: '搜尋 · Search',
+                  onPressed: _isLoading ? null : _search,
+                  icon: const Icon(Icons.search),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (_isLoading)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+              )
+            else if (_error != null)
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              )
+            else if (_results.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(12),
+                child: Text('查無相符品項，可調整關鍵字重試。'),
+              )
+            else
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 260),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: _results.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (_, idx) {
+                    final item = _results[idx];
+                    final subtitleParts = <String>[
+                      item.kind == 'product' ? '包裝產品' : '食藥署食物',
+                      if (item.brand != null) item.brand!,
+                      if (item.category != null) item.category!,
+                      if (item.energyKcal != null)
+                        '每 100${item.unit} ${item.energyKcal} kcal',
+                    ];
+                    return ListTile(
+                      key: Key('catalog_result_$idx'),
+                      dense: true,
+                      title: Text(item.name),
+                      subtitle: Text(subtitleParts.join(' · ')),
+                      onTap: () => Navigator.of(context).pop(item),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('關閉 · Close'),
+        ),
+      ],
     );
   }
 }

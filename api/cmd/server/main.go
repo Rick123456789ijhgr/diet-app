@@ -78,6 +78,7 @@ func run(logger *slog.Logger) error {
 		opts.Catalog = itemSvc
 		appOpts.Auth = authSvc
 		appOpts.Barcode = barcode.NewService(product.NewService(db.Products()))
+		appOpts.Catalog = itemSvc
 		appOpts.Jobs = jobSvc
 		appOpts.Recognition = recognition.NewService(jobSvc, ai)
 		appOpts.Diary = diary.NewService(db, itemSvc)

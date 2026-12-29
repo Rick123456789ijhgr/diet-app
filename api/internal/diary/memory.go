@@ -24,6 +24,41 @@ func (m *MemoryStore) CreateEntry(_ context.Context, e Entry) error {
 	return nil
 }
 
+func (m *MemoryStore) GetEntry(_ context.Context, id, userID string) (Entry, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, e := range m.entries {
+		if e.ID == id && e.UserID == userID {
+			return e, nil
+		}
+	}
+	return Entry{}, ErrNotFound
+}
+
+func (m *MemoryStore) UpdateEntry(_ context.Context, updated Entry) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, e := range m.entries {
+		if e.ID == updated.ID && e.UserID == updated.UserID {
+			m.entries[i] = updated
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+func (m *MemoryStore) DeleteEntry(_ context.Context, id, userID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, e := range m.entries {
+		if e.ID == id && e.UserID == userID {
+			m.entries = append(m.entries[:i], m.entries[i+1:]...)
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
 func (m *MemoryStore) ListEntries(_ context.Context, userID string, opts ListOptions) ([]Entry, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

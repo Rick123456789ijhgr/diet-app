@@ -159,6 +159,99 @@ class ApiClient {
     throw _parseError(response);
   }
 
+  /// 送出 PATCH JSON 並取得 JSON 物件回應（例如 `PATCH /diary/entries/{id}`）。
+  Future<Map<String, dynamic>> patchJson(
+    String path,
+    Map<String, dynamic> body, {
+    Duration? requestTimeout,
+  }) async {
+    final response = await _send(
+      () => _http.patch(
+        _buildUri(path),
+        headers: _headers(jsonBody: true),
+        body: jsonEncode(body),
+      ),
+      overrideTimeout: requestTimeout,
+    );
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return _decodeJsonMap(response);
+    }
+    throw _parseError(response);
+  }
+
+  /// 送出無回應本文的 DELETE 請求（例如 `DELETE /diary/entries/{id}` 回傳 204）。
+  Future<void> deleteNoContent(String path) async {
+    final response = await _send(
+      () => _http.delete(_buildUri(path), headers: _headers()),
+    );
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return;
+    }
+    throw _parseError(response);
+  }
+
+  /// 訂閱 Server-Sent Events 串流（例如 `GET /jobs/{id}/events`），逐筆回傳事件的 `data` 本文。
+  Stream<String> getSseDataEvents(String path) async* {
+    final req = http.Request('GET', _buildUri(path));
+    req.headers['Accept'] = 'text/event-stream';
+    final token = _tokenGetter?.call();
+    if (token != null && token.isNotEmpty) {
+      req.headers['Authorization'] = 'Bearer $token';
+    }
+
+    final http.StreamedResponse response;
+    try {
+      response = await _http.send(req).timeout(timeout);
+    } on TimeoutException {
+      throw const ApiException(
+        code: 'NETWORK_TIMEOUT',
+        message: '連線逾時，請確認 Go API 是否已啟動。',
+      );
+    } on http.ClientException {
+      throw const ApiException(
+        code: 'NETWORK_ERROR',
+        message: '無法連線至伺服器，請確認網路狀態或稍後再試。',
+      );
+    } on Exception {
+      throw const ApiException(
+        code: 'NETWORK_ERROR',
+        message: '網路請求發生錯誤，請稍後再試。',
+      );
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final bytes = await response.stream.toBytes();
+      throw _parseError(http.Response.bytes(bytes, response.statusCode));
+    }
+
+    final dataLines = <String>[];
+    final lines = response.stream
+        .transform(utf8.decoder)
+        .transform(const LineSplitter());
+    await for (final line in lines) {
+      if (line.isEmpty) {
+        if (dataLines.isNotEmpty) {
+          yield dataLines.join('\n');
+          dataLines.clear();
+        }
+        continue;
+      }
+      if (line.startsWith(':')) {
+        continue; // keepalive 註解行
+      }
+      if (line.startsWith('data:')) {
+        var payload = line.substring(5);
+        if (payload.startsWith(' ')) {
+          payload = payload.substring(1);
+        }
+        dataLines.add(payload);
+      }
+    }
+    if (dataLines.isNotEmpty) {
+      yield dataLines.join('\n');
+    }
+  }
+
   Map<String, dynamic> _decodeJsonMap(http.Response response) {
     try {
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));

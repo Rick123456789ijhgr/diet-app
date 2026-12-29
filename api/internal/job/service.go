@@ -69,6 +69,9 @@ type Service struct {
 	mu       sync.Mutex
 	stopping bool
 	wg       sync.WaitGroup
+
+	subMu sync.Mutex
+	subs  map[string]map[chan Job]struct{}
 }
 
 // NewService 建立任務服務。
@@ -79,6 +82,7 @@ func NewService(store Store, opts ...Option) *Service {
 		logger:        slog.Default(),
 		maxConcurrent: DefaultMaxConcurrent,
 		taskTimeout:   DefaultTaskTimeout,
+		subs:          make(map[string]map[chan Job]struct{}),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -100,6 +104,88 @@ func (s *Service) GetForUser(ctx context.Context, id, userID string) (Job, error
 		return Job{}, ErrNotFound
 	}
 	return j, nil
+}
+
+// SubscribeForUser 訂閱屬於指定使用者的任務狀態更新（供 SSE 串流使用）。
+// 回傳目前最新狀態、後續更新 channel（終態時自動關閉）與取消訂閱函式。
+// 若任務已處於終態，回傳已關閉的 channel，呼叫端只需送出 initial 後結束串流。
+func (s *Service) SubscribeForUser(ctx context.Context, id, userID string) (Job, <-chan Job, func(), error) {
+	initial, err := s.GetForUser(ctx, id, userID)
+	if err != nil {
+		return Job{}, nil, func() {}, err
+	}
+	ch := make(chan Job, 8)
+	if initial.Status.IsTerminal() {
+		close(ch)
+		return initial, ch, func() {}, nil
+	}
+
+	s.subMu.Lock()
+	if s.subs[id] == nil {
+		s.subs[id] = make(map[chan Job]struct{})
+	}
+	s.subs[id][ch] = struct{}{}
+	s.subMu.Unlock()
+
+	var once sync.Once
+	unsub := func() {
+		once.Do(func() {
+			s.subMu.Lock()
+			if m, ok := s.subs[id]; ok {
+				if _, exists := m[ch]; exists {
+					delete(m, ch)
+					close(ch)
+				}
+				if len(m) == 0 {
+					delete(s.subs, id)
+				}
+			}
+			s.subMu.Unlock()
+		})
+	}
+
+	// 註冊完成後再重讀一次，消除「查詢與註冊之間剛進入終態」的競態窗口。
+	latest, err := s.GetForUser(ctx, id, userID)
+	if err != nil {
+		unsub()
+		return Job{}, nil, func() {}, err
+	}
+	if latest.Status.IsTerminal() {
+		unsub()
+		return latest, ch, func() {}, nil
+	}
+	return latest, ch, unsub, nil
+}
+
+func (s *Service) publish(j Job) {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	m, ok := s.subs[j.ID]
+	if !ok {
+		return
+	}
+	for ch := range m {
+		select {
+		case ch <- j:
+		default:
+			// 慢速訂閱者掉棄最舊一筆並放入最新狀態，避免阻塞任務執行。
+			select {
+			case <-ch:
+			default:
+			}
+			select {
+			case ch <- j:
+			default:
+			}
+		}
+		if j.Status.IsTerminal() {
+			delete(m, ch)
+			close(ch)
+		}
+	}
+	if j.Status.IsTerminal() || len(m) == 0 {
+		delete(s.subs, j.ID)
+	}
 }
 
 // Submit 建立一筆屬於 userID 的 queued 任務並於受限併發的背景 goroutine 執行 runner。
@@ -229,6 +315,7 @@ func (s *Service) persistUpdate(baseCtx context.Context, j Job) {
 		s.logger.ErrorContext(baseCtx, "job update failed",
 			"job_id", j.ID, "status", j.Status, "request_id", j.RequestID, "err", err)
 	}
+	s.publish(j)
 }
 
 // publicMessage 只對外回傳 PublicError 或逾時等安全訊息，避免洩漏內部例外或 SQL 細節。

@@ -115,4 +115,34 @@ func TestDiaryAndPortionObservationsView(t *testing.T) {
 	if count != 2 {
 		t.Errorf("ai_portion_observations_v1 筆數 = %d, want 2", count)
 	}
+
+	// 6. GetEntry / UpdateEntry / DeleteEntry 隔離與更新快照驗證
+	if _, err := db.GetEntry(ctx, entry.ID, userB); !errors.Is(err, diary.ErrNotFound) {
+		t.Fatalf("userB GetEntry 應回 ErrNotFound，實際 %v", err)
+	}
+	updated := entry
+	updated.MealType = diary.MealDinner
+	updated.Note = "更新後備註"
+	updated.Items = []diary.EntryItem{
+		{
+			ID: uuid.NewString(), ItemRef: &product.ItemRef{Kind: product.KindFood, ID: foodID},
+			DisplayName: "白飯", PredictedGrams: "180", ConfirmedGrams: "150", EnergyKcal: "274.50",
+		},
+	}
+	if err := db.UpdateEntry(ctx, updated); err != nil {
+		t.Fatalf("UpdateEntry: %v", err)
+	}
+	gotUpdated, err := db.GetEntry(ctx, entry.ID, userA)
+	if err != nil || gotUpdated.MealType != diary.MealDinner || len(gotUpdated.Items) != 1 || gotUpdated.Items[0].ConfirmedGrams != "150" {
+		t.Fatalf("UpdateEntry 後讀取結果異常: %+v err=%v", gotUpdated, err)
+	}
+	if err := db.DeleteEntry(ctx, entry.ID, userB); !errors.Is(err, diary.ErrNotFound) {
+		t.Fatalf("userB DeleteEntry 應回 ErrNotFound，實際 %v", err)
+	}
+	if err := db.DeleteEntry(ctx, entry.ID, userA); err != nil {
+		t.Fatalf("DeleteEntry: %v", err)
+	}
+	if _, err := db.GetEntry(ctx, entry.ID, userA); !errors.Is(err, diary.ErrNotFound) {
+		t.Fatalf("刪除後 GetEntry 應回 ErrNotFound，實際 %v", err)
+	}
 }
