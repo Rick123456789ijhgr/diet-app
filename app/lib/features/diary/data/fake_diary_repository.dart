@@ -67,4 +67,42 @@ class FakeDiaryRepository implements DiaryRepository {
     _entries.insert(0, created);
     return created;
   }
+
+  @override
+  Future<DiaryEntry> updateEntry(
+    String entryId,
+    UpdateDiaryEntryInput input,
+  ) async {
+    final idx = _entries.indexWhere((e) => e.id == entryId);
+    if (idx < 0) {
+      throw StateError('找不到指定的飲食紀錄：$entryId');
+    }
+    final prev = _entries[idx];
+    final updated = DiaryEntry(
+      id: prev.id,
+      eatenAt: input.eatenAt ?? prev.eatenAt,
+      mealType: input.mealType ?? prev.mealType,
+      note: input.note ?? prev.note,
+      jobId: prev.jobId,
+      createdAt: prev.createdAt,
+      items: [
+        for (var i = 0; i < input.items.length; i++)
+          DiaryEntryItem(
+            id: 'fake-item-$entryId-$i',
+            itemKind: input.items[i].itemKind,
+            itemId: input.items[i].itemId,
+            displayName: input.items[i].displayName,
+            predictedGrams: input.items[i].predictedGrams,
+            confirmedGrams: input.items[i].confirmedGrams,
+          ),
+      ],
+    );
+    _entries[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteEntry(String entryId) async {
+    _entries.removeWhere((e) => e.id == entryId);
+  }
 }

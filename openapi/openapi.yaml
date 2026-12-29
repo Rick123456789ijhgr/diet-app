@@ -23,6 +23,56 @@ paths:
               schema:
                 type: string
                 example: ok
+  /catalog/items:
+    get:
+      operationId: searchCatalogItems
+      summary: 搜尋產品與食藥署食物清單（供 APP 確認頁對齊品項）
+      description: |
+        依關鍵字（品名、品牌、分類、條碼或正規化別名）搜尋包裝產品與食藥署食物，
+        回傳每 100 基準單位與熱量／蛋白質預覽，供 APP 確認修正頁重新綁定資料庫品項。
+      tags: [product]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 100
+          description: 搜尋關鍵字（留空回傳前 N 筆）
+        - name: kind
+          in: query
+          schema:
+            type: string
+            enum: [product, food]
+          description: 篩選種類（product 包裝產品／food 食藥署食物）
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+          description: 回傳筆數上限（1–50，預設 20）
+      responses:
+        "200":
+          description: 搜尋結果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogSearchResponse"
+        "400":
+          description: 查詢參數無效（INVALID_REQUEST）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/DbUnavailable"
   /products/by-barcode/{code}:
     get:
       operationId: getProductByBarcode
@@ -276,6 +326,49 @@ paths:
           $ref: "#/components/responses/Internal"
         "503":
           $ref: "#/components/responses/DbUnavailable"
+  /jobs/{id}/events:
+    get:
+      operationId: streamJobEvents
+      summary: 以 SSE 訂閱長時間任務狀態更新
+      description: |
+        Server-Sent Events 串流：立即送出目前狀態，任務狀態變更時推播 `event: job`
+        （`data` 為 `Job` JSON），任務進入 `succeeded` 或 `failed` 後結束串流。
+        斷線或 APP 回到前景後請以 `GET /jobs/{id}` 補齊最終狀態。
+      tags: [recognition]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Server-Sent Events 串流
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          description: 任務 ID 格式無效（INVALID_REQUEST）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: 找不到任務（JOB_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/DbUnavailable"
   /diary/entries:
     get:
       operationId: listDiaryEntries
@@ -357,6 +450,95 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "413":
           description: 請求本文超過上限（REQUEST_TOO_LARGE）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/DbUnavailable"
+  /diary/entries/{id}:
+    patch:
+      operationId: updateDiaryEntry
+      summary: 修改指定飲食紀錄並重新計算營養素
+      description: |
+        僅允許修改目前登入者的飲食紀錄。Go 依更新後的品項與確認克數重新以確定性程式
+        （internal/nutrition）計算八項營養素快照並寫回資料庫。
+      tags: [diary]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDiaryEntryRequest"
+      responses:
+        "200":
+          description: 飲食紀錄已更新
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiaryEntry"
+        "400":
+          description: 欄位無效（INVALID_REQUEST、ITEM_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: 找不到指定的飲食紀錄（ENTRY_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: 請求本文超過上限（REQUEST_TOO_LARGE）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/DbUnavailable"
+    delete:
+      operationId: deleteDiaryEntry
+      summary: 刪除指定飲食紀錄
+      description: 僅允許刪除目前登入者的飲食紀錄（連同所屬食物項目一併刪除）。
+      tags: [diary]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: 已刪除
+        "400":
+          description: 紀錄 ID 格式無效（INVALID_REQUEST）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: 找不到指定的飲食紀錄（ENTRY_NOT_FOUND）
           content:
             application/json:
               schema:
@@ -681,6 +863,62 @@ components:
           $ref: "#/components/schemas/Decimal"
         confirmed_grams:
           $ref: "#/components/schemas/Decimal"
+    CatalogSearchItem:
+      type: object
+      required: [kind, id, name, unit]
+      properties:
+        kind:
+          type: string
+          enum: [product, food]
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        brand:
+          type: string
+        category:
+          type: string
+        unit:
+          type: string
+          enum: [g, ml]
+        serving_size:
+          $ref: "#/components/schemas/Decimal"
+        per_100_source:
+          type: string
+          enum: [label, derived_from_serving, fda_tw]
+        energy_kcal:
+          $ref: "#/components/schemas/Decimal"
+        protein_g:
+          $ref: "#/components/schemas/Decimal"
+    CatalogSearchResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CatalogSearchItem"
+        total:
+          type: integer
+    UpdateDiaryEntryRequest:
+      type: object
+      required: [items]
+      properties:
+        eaten_at:
+          type: string
+          format: date-time
+        meal_type:
+          type: string
+          enum: [breakfast, lunch, dinner, snack, unspecified]
+        note:
+          type: string
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/CreateDiaryItemInput"
     DiaryEntry:
       type: object
       required: [id, eaten_at, meal_type, items, created_at]

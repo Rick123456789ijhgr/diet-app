@@ -174,6 +174,9 @@ abstract interface class FoodRecognitionRepository {
   });
 
   Future<RecognitionJob> getJob(String jobId);
+
+  /// 透過 SSE（`GET /jobs/{id}/events`）即時接收任務更新；若連線中斷由呼叫端退回 `getJob` 輪詢。
+  Stream<RecognitionJob> watchJobEvents(String jobId);
 }
 
 /// 將模組四英文警告代碼轉成雙語說明。

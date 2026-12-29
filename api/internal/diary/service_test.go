@@ -248,3 +248,73 @@ func TestListEntriesIsolatesUsersAndLimits(t *testing.T) {
 		t.Fatal("limit 超過上限必須失敗")
 	}
 }
+
+func TestUpdateAndDeleteEntryRecomputesNutrientsAndIsolatesUsers(t *testing.T) {
+	store := NewMemoryStore()
+	svc := NewService(store, testCatalog(t))
+
+	created, err := svc.CreateEntry(context.Background(), CreateEntryInput{
+		UserID:   testUserA,
+		MealType: MealLunch,
+		Note:     "原本備註",
+		Items: []CreateItemInput{
+			{
+				ItemRef:        &product.ItemRef{Kind: product.KindFood, ID: testRice},
+				DisplayName:    "糙米飯",
+				ConfirmedGrams: "100",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateEntry: %v", err)
+	}
+
+	// userB 不可修改或刪除 userA 的紀錄
+	if _, err := svc.UpdateEntry(context.Background(), UpdateEntryInput{
+		UserID:  testUserB,
+		EntryID: created.ID,
+		Items:   []CreateItemInput{{DisplayName: "白飯", ConfirmedGrams: "200"}},
+	}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("跨使用者 UpdateEntry 預期 ErrNotFound，實際 %v", err)
+	}
+	if err := svc.DeleteEntry(context.Background(), testUserB, created.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("跨使用者 DeleteEntry 預期 ErrNotFound，實際 %v", err)
+	}
+
+	// userA 更新克數 100g → 200g 與餐別／備註，Go 重新計算八項營養素
+	newNote := "飯加量"
+	updated, err := svc.UpdateEntry(context.Background(), UpdateEntryInput{
+		UserID:   testUserA,
+		EntryID:  created.ID,
+		MealType: MealDinner,
+		Note:     &newNote,
+		Items: []CreateItemInput{
+			{
+				ItemRef:        &product.ItemRef{Kind: product.KindFood, ID: testRice},
+				DisplayName:    "糙米飯",
+				ConfirmedGrams: "200",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpdateEntry: %v", err)
+	}
+	if updated.MealType != MealDinner || updated.Note != "飯加量" {
+		t.Fatalf("餐別或備註未更新: %+v", updated)
+	}
+	if len(updated.Items) != 1 || updated.Items[0].EnergyKcal != "352.00" {
+		t.Fatalf("更新後熱量應重算為 352.00，實際 %+v", updated.Items)
+	}
+
+	// userA 刪除成功後，列表應為空且重複刪除回 ErrNotFound
+	if err := svc.DeleteEntry(context.Background(), testUserA, created.ID); err != nil {
+		t.Fatalf("DeleteEntry: %v", err)
+	}
+	if err := svc.DeleteEntry(context.Background(), testUserA, created.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("重複刪除預期 ErrNotFound，實際 %v", err)
+	}
+	remaining, err := svc.ListEntries(context.Background(), testUserA, ListOptions{})
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("刪除後應無紀錄，實際 %+v err=%v", remaining, err)
+	}
+}

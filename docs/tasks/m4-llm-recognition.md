@@ -53,7 +53,7 @@ Go diary.Service（依 product.ItemService + internal/nutrition 計算八項營�
 | Phase 3 | 自我一致性多次取樣與彙整（`recognition/consistency.py`） | 已實作（待合併） |
 | Phase 4 | 份量統計校正（`recognition/calibration.py`、`adapters/db/calibration.py`）、確定性數值替換（`recognition/grounding.py`）、端到端管線與切菜／盤緣整合（`recognition/pipeline.py`）、gRPC `RecognitionService`（`server/recognition.py`）、參數表單註冊（`devtools/configs.py`） | 已實作（待合併） |
 | Phase 5 | Go 任務與飲食紀錄（`000005_diary`、`recognition`、`job`、`diary`、`pgstore/diary.go`、`appapi`）、Flutter 辨識確認頁（含改名自動解綁防護）、條碼結果加入紀錄、紀錄頁日期篩選、E4 消融評測套件（`evaluation/recognition.py`）與實驗腳本（`research/experiments/e4_recognition/`） | 已實作（待合併） |
-| Phase 6（需規格審核） | `openapi/openapi.yaml` 新增：APP 品項關鍵字搜尋（供確認頁重綁資料庫品項）、飲食紀錄編輯／刪除（`PATCH`/`DELETE /diary/entries/{id}`）、長時間任務 SSE 即時推播（`GET /jobs/{id}/events`） | 待規格審核 |
+| Phase 6 | `openapi/openapi.yaml` 新增：APP 品項關鍵字搜尋（`GET /catalog/items`，供確認頁重綁資料庫品項）、飲食紀錄編輯／刪除（`PATCH`/`DELETE /diary/entries/{id}`）、長時間任務 SSE 即時推播（`GET /jobs/{id}/events`）與 Go／Flutter 完整串接 | 已實作（待合併） |
 | Phase 7（需規格審核） | `openapi/workbench.yaml` 與 `workbench.proto` 新增模組四工作台互動測試／消融頁（`workbench/src/pages/m4/`）；Flutter 引入相機／相簿套件（如 `image_picker`）與本地品質檢查壓縮；評估 pgvector 混合檢索與使用者修正回流別名審核機制 | 待規格審核 |
 
 ---

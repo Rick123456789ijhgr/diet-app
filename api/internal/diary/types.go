@@ -37,6 +37,8 @@ type ValidationError struct {
 func (e *ValidationError) Error() string { return e.Message }
 
 var (
+	// ErrNotFound 表示找不到指定的飲食紀錄，或該紀錄不屬於目前使用者。
+	ErrNotFound = errors.New("diary: 找不到指定的飲食紀錄")
 	// ErrItemNotFound 表示指定的產品或食物品項不存在於資料庫。
 	ErrItemNotFound = errors.New("diary: 找不到指定的食物或產品品項")
 	// ErrInvalidJob 表示指定的 job_id 不存在或不屬於目前使用者。
@@ -60,6 +62,16 @@ type CreateEntryInput struct {
 	JobID              string
 	RawRecognitionJSON json.RawMessage
 	Items              []CreateItemInput
+}
+
+// UpdateEntryInput 是修改指定飲食紀錄的輸入（項目一律重新依資料庫計算八項營養素）。
+type UpdateEntryInput struct {
+	UserID   string
+	EntryID  string
+	EatenAt  *time.Time
+	MealType MealType
+	Note     *string
+	Items    []CreateItemInput
 }
 
 // ListOptions 控制飲食紀錄列表查詢的條件與筆數上限。
@@ -107,5 +119,8 @@ type ItemLookup interface {
 // Store 是飲食紀錄的持久層介面；正式實作在 pgstore，單元測試用 MemoryStore。
 type Store interface {
 	CreateEntry(ctx context.Context, e Entry) error
+	GetEntry(ctx context.Context, id, userID string) (Entry, error)
+	UpdateEntry(ctx context.Context, e Entry) error
+	DeleteEntry(ctx context.Context, id, userID string) error
 	ListEntries(ctx context.Context, userID string, opts ListOptions) ([]Entry, error)
 }

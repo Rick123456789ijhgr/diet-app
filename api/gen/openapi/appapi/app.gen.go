@@ -11,12 +11,70 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
 	"github.com/oapi-codegen/runtime"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
+
+// Defines values for CatalogSearchItemKind.
+const (
+	CatalogSearchItemKindFood    CatalogSearchItemKind = "food"
+	CatalogSearchItemKindProduct CatalogSearchItemKind = "product"
+)
+
+// Valid indicates whether the value is a known member of the CatalogSearchItemKind enum.
+func (e CatalogSearchItemKind) Valid() bool {
+	switch e {
+	case CatalogSearchItemKindFood:
+		return true
+	case CatalogSearchItemKindProduct:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogSearchItemPer100Source.
+const (
+	DerivedFromServing CatalogSearchItemPer100Source = "derived_from_serving"
+	FdaTw              CatalogSearchItemPer100Source = "fda_tw"
+	Label              CatalogSearchItemPer100Source = "label"
+)
+
+// Valid indicates whether the value is a known member of the CatalogSearchItemPer100Source enum.
+func (e CatalogSearchItemPer100Source) Valid() bool {
+	switch e {
+	case DerivedFromServing:
+		return true
+	case FdaTw:
+		return true
+	case Label:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogSearchItemUnit.
+const (
+	CatalogSearchItemUnitG  CatalogSearchItemUnit = "g"
+	CatalogSearchItemUnitMl CatalogSearchItemUnit = "ml"
+)
+
+// Valid indicates whether the value is a known member of the CatalogSearchItemUnit enum.
+func (e CatalogSearchItemUnit) Valid() bool {
+	switch e {
+	case CatalogSearchItemUnitG:
+		return true
+	case CatalogSearchItemUnitMl:
+		return true
+	default:
+		return false
+	}
+}
 
 // Defines values for CreateDiaryEntryRequestMealType.
 const (
@@ -152,16 +210,61 @@ func (e NutritionFactsBasis) Valid() bool {
 
 // Defines values for ProductContentUnit.
 const (
-	G  ProductContentUnit = "g"
-	Ml ProductContentUnit = "ml"
+	ProductContentUnitG  ProductContentUnit = "g"
+	ProductContentUnitMl ProductContentUnit = "ml"
 )
 
 // Valid indicates whether the value is a known member of the ProductContentUnit enum.
 func (e ProductContentUnit) Valid() bool {
 	switch e {
-	case G:
+	case ProductContentUnitG:
 		return true
-	case Ml:
+	case ProductContentUnitMl:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateDiaryEntryRequestMealType.
+const (
+	UpdateDiaryEntryRequestMealTypeBreakfast   UpdateDiaryEntryRequestMealType = "breakfast"
+	UpdateDiaryEntryRequestMealTypeDinner      UpdateDiaryEntryRequestMealType = "dinner"
+	UpdateDiaryEntryRequestMealTypeLunch       UpdateDiaryEntryRequestMealType = "lunch"
+	UpdateDiaryEntryRequestMealTypeSnack       UpdateDiaryEntryRequestMealType = "snack"
+	UpdateDiaryEntryRequestMealTypeUnspecified UpdateDiaryEntryRequestMealType = "unspecified"
+)
+
+// Valid indicates whether the value is a known member of the UpdateDiaryEntryRequestMealType enum.
+func (e UpdateDiaryEntryRequestMealType) Valid() bool {
+	switch e {
+	case UpdateDiaryEntryRequestMealTypeBreakfast:
+		return true
+	case UpdateDiaryEntryRequestMealTypeDinner:
+		return true
+	case UpdateDiaryEntryRequestMealTypeLunch:
+		return true
+	case UpdateDiaryEntryRequestMealTypeSnack:
+		return true
+	case UpdateDiaryEntryRequestMealTypeUnspecified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SearchCatalogItemsParamsKind.
+const (
+	SearchCatalogItemsParamsKindFood    SearchCatalogItemsParamsKind = "food"
+	SearchCatalogItemsParamsKindProduct SearchCatalogItemsParamsKind = "product"
+)
+
+// Valid indicates whether the value is a known member of the SearchCatalogItemsParamsKind enum.
+func (e SearchCatalogItemsParamsKind) Valid() bool {
+	switch e {
+	case SearchCatalogItemsParamsKindFood:
+		return true
+	case SearchCatalogItemsParamsKindProduct:
 		return true
 	default:
 		return false
@@ -173,6 +276,41 @@ type AuthUser struct {
 	DisplayName string             `json:"display_name"`
 	Id          openapi_types.UUID `json:"id"`
 	Username    string             `json:"username"`
+}
+
+// CatalogSearchItem defines model for CatalogSearchItem.
+type CatalogSearchItem struct {
+	Brand    *string `json:"brand,omitempty"`
+	Category *string `json:"category,omitempty"`
+
+	// EnergyKcal 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	EnergyKcal   *Decimal                       `json:"energy_kcal,omitempty"`
+	Id           openapi_types.UUID             `json:"id"`
+	Kind         CatalogSearchItemKind          `json:"kind"`
+	Name         string                         `json:"name"`
+	Per100Source *CatalogSearchItemPer100Source `json:"per_100_source,omitempty"`
+
+	// ProteinG 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	ProteinG *Decimal `json:"protein_g,omitempty"`
+
+	// ServingSize 非負十進位數字字串，例如 "2.1"；不用浮點數以免失真
+	ServingSize *Decimal              `json:"serving_size,omitempty"`
+	Unit        CatalogSearchItemUnit `json:"unit"`
+}
+
+// CatalogSearchItemKind defines model for CatalogSearchItem.Kind.
+type CatalogSearchItemKind string
+
+// CatalogSearchItemPer100Source defines model for CatalogSearchItem.Per100Source.
+type CatalogSearchItemPer100Source string
+
+// CatalogSearchItemUnit defines model for CatalogSearchItem.Unit.
+type CatalogSearchItemUnit string
+
+// CatalogSearchResponse defines model for CatalogSearchResponse.
+type CatalogSearchResponse struct {
+	Items []CatalogSearchItem `json:"items"`
+	Total int                 `json:"total"`
 }
 
 // CreateDiaryEntryRequest defines model for CreateDiaryEntryRequest.
@@ -435,6 +573,17 @@ type RecognizeFoodRequest struct {
 // SignedDecimal 可為負的十進位數字字串（發票的折扣品項單價為負）
 type SignedDecimal = string
 
+// UpdateDiaryEntryRequest defines model for UpdateDiaryEntryRequest.
+type UpdateDiaryEntryRequest struct {
+	EatenAt  *time.Time                       `json:"eaten_at,omitempty"`
+	Items    []CreateDiaryItemInput           `json:"items"`
+	MealType *UpdateDiaryEntryRequestMealType `json:"meal_type,omitempty"`
+	Note     *string                          `json:"note,omitempty"`
+}
+
+// UpdateDiaryEntryRequestMealType defines model for UpdateDiaryEntryRequest.MealType.
+type UpdateDiaryEntryRequestMealType string
+
 // DbUnavailable defines model for DbUnavailable.
 type DbUnavailable = Error
 
@@ -443,6 +592,21 @@ type Internal = Error
 
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
+
+// SearchCatalogItemsParams defines parameters for SearchCatalogItems.
+type SearchCatalogItemsParams struct {
+	// Q 搜尋關鍵字（留空回傳前 N 筆）
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Kind 篩選種類（product 包裝產品／food 食藥署食物）
+	Kind *SearchCatalogItemsParamsKind `form:"kind,omitempty" json:"kind,omitempty"`
+
+	// Limit 回傳筆數上限（1–50，預設 20）
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// SearchCatalogItemsParamsKind defines parameters for SearchCatalogItems.
+type SearchCatalogItemsParamsKind string
 
 // ListDiaryEntriesParams defines parameters for ListDiaryEntries.
 type ListDiaryEntriesParams struct {
@@ -462,6 +626,9 @@ type LoginJSONRequestBody = LoginRequest
 // CreateDiaryEntryJSONRequestBody defines body for CreateDiaryEntry for application/json ContentType.
 type CreateDiaryEntryJSONRequestBody = CreateDiaryEntryRequest
 
+// UpdateDiaryEntryJSONRequestBody defines body for UpdateDiaryEntry for application/json ContentType.
+type UpdateDiaryEntryJSONRequestBody = UpdateDiaryEntryRequest
+
 // ParseInvoiceJSONRequestBody defines body for ParseInvoice for application/json ContentType.
 type ParseInvoiceJSONRequestBody = InvoiceParseRequest
 
@@ -479,12 +646,21 @@ type ServerInterface interface {
 	// GetCurrentUser 取得目前登入者資訊
 	// (GET /auth/me)
 	GetCurrentUser(w http.ResponseWriter, r *http.Request)
+	// SearchCatalogItems 搜尋產品與食藥署食物清單（供 APP 確認頁對齊品項）
+	// (GET /catalog/items)
+	SearchCatalogItems(w http.ResponseWriter, r *http.Request, params SearchCatalogItemsParams)
 	// ListDiaryEntries 查詢目前登入者的飲食紀錄列表
 	// (GET /diary/entries)
 	ListDiaryEntries(w http.ResponseWriter, r *http.Request, params ListDiaryEntriesParams)
 	// CreateDiaryEntry 確認修正並建立飲食紀錄
 	// (POST /diary/entries)
 	CreateDiaryEntry(w http.ResponseWriter, r *http.Request)
+	// DeleteDiaryEntry 刪除指定飲食紀錄
+	// (DELETE /diary/entries/{id})
+	DeleteDiaryEntry(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	// UpdateDiaryEntry 修改指定飲食紀錄並重新計算營養素
+	// (PATCH /diary/entries/{id})
+	UpdateDiaryEntry(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// GetHealth 健康檢查
 	// (GET /healthz)
 	GetHealth(w http.ResponseWriter, r *http.Request)
@@ -494,6 +670,9 @@ type ServerInterface interface {
 	// GetJob 查詢長時間任務狀態與結果
 	// (GET /jobs/{id})
 	GetJob(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	// StreamJobEvents 以 SSE 訂閱長時間任務狀態更新
+	// (GET /jobs/{id}/events)
+	StreamJobEvents(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 	// GetProductByBarcode 以條碼查詢產品
 	// (GET /products/by-barcode/{code})
 	GetProductByBarcode(w http.ResponseWriter, r *http.Request, code string)
@@ -544,6 +723,65 @@ func (siw *ServerInterfaceWrapper) GetCurrentUser(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCurrentUser(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SearchCatalogItems operation middleware
+func (siw *ServerInterfaceWrapper) SearchCatalogItems(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchCatalogItemsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "kind", r.URL.Query(), &params.Kind, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "kind"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchCatalogItems(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -626,6 +864,58 @@ func (siw *ServerInterfaceWrapper) CreateDiaryEntry(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// DeleteDiaryEntry operation middleware
+func (siw *ServerInterfaceWrapper) DeleteDiaryEntry(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteDiaryEntry(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateDiaryEntry operation middleware
+func (siw *ServerInterfaceWrapper) UpdateDiaryEntry(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateDiaryEntry(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetHealth operation middleware
 func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Request) {
 
@@ -671,6 +961,32 @@ func (siw *ServerInterfaceWrapper) GetJob(w http.ResponseWriter, r *http.Request
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetJob(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StreamJobEvents operation middleware
+func (siw *ServerInterfaceWrapper) StreamJobEvents(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StreamJobEvents(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -841,6 +1157,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	}
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/healthz", wrapper.GetHealth)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/catalog/items", wrapper.SearchCatalogItems)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/products/by-barcode/{code}", wrapper.GetProductByBarcode)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/invoices/parse", wrapper.ParseInvoice)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/auth/login", wrapper.Login)
@@ -848,8 +1165,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/auth/me", wrapper.GetCurrentUser)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/recognition/food", wrapper.RecognizeFood)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/jobs/{id}", wrapper.GetJob)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/jobs/{id}/events", wrapper.StreamJobEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/diary/entries", wrapper.ListDiaryEntries)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/diary/entries", wrapper.CreateDiaryEntry)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/diary/entries/{id}", wrapper.DeleteDiaryEntry)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/diary/entries/{id}", wrapper.UpdateDiaryEntry)
 
 	return m
 }
@@ -1072,6 +1392,84 @@ func (response GetCurrentUser503JSONResponse) VisitGetCurrentUserResponse(w http
 	return err
 }
 
+type SearchCatalogItemsRequestObject struct {
+	Params SearchCatalogItemsParams
+}
+
+type SearchCatalogItemsResponseObject interface {
+	VisitSearchCatalogItemsResponse(w http.ResponseWriter) error
+}
+
+type SearchCatalogItems200JSONResponse CatalogSearchResponse
+
+func (response SearchCatalogItems200JSONResponse) VisitSearchCatalogItemsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchCatalogItems400JSONResponse Error
+
+func (response SearchCatalogItems400JSONResponse) VisitSearchCatalogItemsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchCatalogItems401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SearchCatalogItems401JSONResponse) VisitSearchCatalogItemsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchCatalogItems500JSONResponse struct{ InternalJSONResponse }
+
+func (response SearchCatalogItems500JSONResponse) VisitSearchCatalogItemsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchCatalogItems503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response SearchCatalogItems503JSONResponse) VisitSearchCatalogItemsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListDiaryEntriesRequestObject struct {
 	Params ListDiaryEntriesParams
 }
@@ -1231,6 +1629,199 @@ func (response CreateDiaryEntry500JSONResponse) VisitCreateDiaryEntryResponse(w 
 type CreateDiaryEntry503JSONResponse struct{ DbUnavailableJSONResponse }
 
 func (response CreateDiaryEntry503JSONResponse) VisitCreateDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteDiaryEntryRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type DeleteDiaryEntryResponseObject interface {
+	VisitDeleteDiaryEntryResponse(w http.ResponseWriter) error
+}
+
+type DeleteDiaryEntry204Response struct {
+}
+
+func (response DeleteDiaryEntry204Response) VisitDeleteDiaryEntryResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteDiaryEntry400JSONResponse Error
+
+func (response DeleteDiaryEntry400JSONResponse) VisitDeleteDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteDiaryEntry401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DeleteDiaryEntry401JSONResponse) VisitDeleteDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteDiaryEntry404JSONResponse Error
+
+func (response DeleteDiaryEntry404JSONResponse) VisitDeleteDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteDiaryEntry500JSONResponse struct{ InternalJSONResponse }
+
+func (response DeleteDiaryEntry500JSONResponse) VisitDeleteDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteDiaryEntry503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response DeleteDiaryEntry503JSONResponse) VisitDeleteDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateDiaryEntryRequestObject struct {
+	Id   openapi_types.UUID `json:"id"`
+	Body *UpdateDiaryEntryJSONRequestBody
+}
+
+type UpdateDiaryEntryResponseObject interface {
+	VisitUpdateDiaryEntryResponse(w http.ResponseWriter) error
+}
+
+type UpdateDiaryEntry200JSONResponse DiaryEntry
+
+func (response UpdateDiaryEntry200JSONResponse) VisitUpdateDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateDiaryEntry400JSONResponse Error
+
+func (response UpdateDiaryEntry400JSONResponse) VisitUpdateDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateDiaryEntry401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateDiaryEntry401JSONResponse) VisitUpdateDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateDiaryEntry404JSONResponse Error
+
+func (response UpdateDiaryEntry404JSONResponse) VisitUpdateDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateDiaryEntry413JSONResponse Error
+
+func (response UpdateDiaryEntry413JSONResponse) VisitUpdateDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateDiaryEntry500JSONResponse struct{ InternalJSONResponse }
+
+func (response UpdateDiaryEntry500JSONResponse) VisitUpdateDiaryEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateDiaryEntry503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response UpdateDiaryEntry503JSONResponse) VisitUpdateDiaryEntryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -1419,6 +2010,127 @@ func (response GetJob500JSONResponse) VisitGetJobResponse(w http.ResponseWriter)
 type GetJob503JSONResponse struct{ DbUnavailableJSONResponse }
 
 func (response GetJob503JSONResponse) VisitGetJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamJobEventsRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type StreamJobEventsResponseObject interface {
+	VisitStreamJobEventsResponse(w http.ResponseWriter) error
+}
+
+type StreamJobEvents200TexteventStreamResponse struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response StreamJobEvents200TexteventStreamResponse) VisitStreamJobEventsResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		// If w doesn't support flushing, fall back to io.Copy.
+		_, err := io.Copy(w, response.Body)
+		return err
+	}
+	// text/event-stream messages are typically small; use a
+	// modest buffer and flush after each chunk so clients see
+	// events immediately instead of waiting on OS buffering.
+	buf := make([]byte, 4096)
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+type StreamJobEvents400JSONResponse Error
+
+func (response StreamJobEvents400JSONResponse) VisitStreamJobEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamJobEvents401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response StreamJobEvents401JSONResponse) VisitStreamJobEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamJobEvents404JSONResponse Error
+
+func (response StreamJobEvents404JSONResponse) VisitStreamJobEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamJobEvents500JSONResponse struct{ InternalJSONResponse }
+
+func (response StreamJobEvents500JSONResponse) VisitStreamJobEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StreamJobEvents503JSONResponse struct{ DbUnavailableJSONResponse }
+
+func (response StreamJobEvents503JSONResponse) VisitStreamJobEventsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -1625,12 +2337,21 @@ type StrictServerInterface interface {
 	// GetCurrentUser 取得目前登入者資訊
 	// (GET /auth/me)
 	GetCurrentUser(ctx context.Context, request GetCurrentUserRequestObject) (GetCurrentUserResponseObject, error)
+	// SearchCatalogItems 搜尋產品與食藥署食物清單（供 APP 確認頁對齊品項）
+	// (GET /catalog/items)
+	SearchCatalogItems(ctx context.Context, request SearchCatalogItemsRequestObject) (SearchCatalogItemsResponseObject, error)
 	// ListDiaryEntries 查詢目前登入者的飲食紀錄列表
 	// (GET /diary/entries)
 	ListDiaryEntries(ctx context.Context, request ListDiaryEntriesRequestObject) (ListDiaryEntriesResponseObject, error)
 	// CreateDiaryEntry 確認修正並建立飲食紀錄
 	// (POST /diary/entries)
 	CreateDiaryEntry(ctx context.Context, request CreateDiaryEntryRequestObject) (CreateDiaryEntryResponseObject, error)
+	// DeleteDiaryEntry 刪除指定飲食紀錄
+	// (DELETE /diary/entries/{id})
+	DeleteDiaryEntry(ctx context.Context, request DeleteDiaryEntryRequestObject) (DeleteDiaryEntryResponseObject, error)
+	// UpdateDiaryEntry 修改指定飲食紀錄並重新計算營養素
+	// (PATCH /diary/entries/{id})
+	UpdateDiaryEntry(ctx context.Context, request UpdateDiaryEntryRequestObject) (UpdateDiaryEntryResponseObject, error)
 	// GetHealth 健康檢查
 	// (GET /healthz)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
@@ -1640,6 +2361,9 @@ type StrictServerInterface interface {
 	// GetJob 查詢長時間任務狀態與結果
 	// (GET /jobs/{id})
 	GetJob(ctx context.Context, request GetJobRequestObject) (GetJobResponseObject, error)
+	// StreamJobEvents 以 SSE 訂閱長時間任務狀態更新
+	// (GET /jobs/{id}/events)
+	StreamJobEvents(ctx context.Context, request StreamJobEventsRequestObject) (StreamJobEventsResponseObject, error)
 	// GetProductByBarcode 以條碼查詢產品
 	// (GET /products/by-barcode/{code})
 	GetProductByBarcode(ctx context.Context, request GetProductByBarcodeRequestObject) (GetProductByBarcodeResponseObject, error)
@@ -1766,6 +2490,32 @@ func (sh *strictHandler) GetCurrentUser(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// SearchCatalogItems operation middleware
+func (sh *strictHandler) SearchCatalogItems(w http.ResponseWriter, r *http.Request, params SearchCatalogItemsParams) {
+	var request SearchCatalogItemsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SearchCatalogItems(ctx, request.(SearchCatalogItemsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SearchCatalogItems")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchCatalogItemsResponseObject); ok {
+		if err := validResponse.VisitSearchCatalogItemsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListDiaryEntries operation middleware
 func (sh *strictHandler) ListDiaryEntries(w http.ResponseWriter, r *http.Request, params ListDiaryEntriesParams) {
 	var request ListDiaryEntriesRequestObject
@@ -1816,6 +2566,65 @@ func (sh *strictHandler) CreateDiaryEntry(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateDiaryEntryResponseObject); ok {
 		if err := validResponse.VisitCreateDiaryEntryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteDiaryEntry operation middleware
+func (sh *strictHandler) DeleteDiaryEntry(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request DeleteDiaryEntryRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteDiaryEntry(ctx, request.(DeleteDiaryEntryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteDiaryEntry")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteDiaryEntryResponseObject); ok {
+		if err := validResponse.VisitDeleteDiaryEntryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateDiaryEntry operation middleware
+func (sh *strictHandler) UpdateDiaryEntry(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request UpdateDiaryEntryRequestObject
+
+	request.Id = id
+
+	var body UpdateDiaryEntryJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateDiaryEntry(ctx, request.(UpdateDiaryEntryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateDiaryEntry")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateDiaryEntryResponseObject); ok {
+		if err := validResponse.VisitUpdateDiaryEntryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -1897,6 +2706,32 @@ func (sh *strictHandler) GetJob(w http.ResponseWriter, r *http.Request, id opena
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetJobResponseObject); ok {
 		if err := validResponse.VisitGetJobResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StreamJobEvents operation middleware
+func (sh *strictHandler) StreamJobEvents(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request StreamJobEventsRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StreamJobEvents(ctx, request.(StreamJobEventsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StreamJobEvents")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StreamJobEventsResponseObject); ok {
+		if err := validResponse.VisitStreamJobEventsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

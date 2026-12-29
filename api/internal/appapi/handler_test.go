@@ -256,12 +256,14 @@ func TestModule4AuthRecognitionJobAndDiaryFlow(t *testing.T) {
 		defer cancel()
 		_ = jobSvc.Shutdown(ctx)
 	})
-	diarySvc := diary.NewService(diary.NewMemoryStore(), product.NewItemService(memItems))
+	itemSvc := product.NewItemService(memItems)
+	diarySvc := diary.NewService(diary.NewMemoryStore(), itemSvc)
 	recSvc := recognition.NewService(jobSvc, fakeRecognitionClient{})
 
 	mux := http.NewServeMux()
 	Register(mux, Options{
 		Auth:        authSvc,
+		Catalog:     itemSvc,
 		Jobs:        jobSvc,
 		Recognition: recSvc,
 		Diary:       diarySvc,
@@ -272,10 +274,14 @@ func TestModule4AuthRecognitionJobAndDiaryFlow(t *testing.T) {
 	// 1. 未登入呼叫受保護端點一律 401
 	for _, ep := range [][2]string{
 		{http.MethodGet, "/auth/me"},
+		{http.MethodGet, "/catalog/items?q=糙米"},
 		{http.MethodPost, "/recognition/food"},
 		{http.MethodGet, "/jobs/11111111-1111-4111-8111-111111111111"},
+		{http.MethodGet, "/jobs/11111111-1111-4111-8111-111111111111/events"},
 		{http.MethodGet, "/diary/entries"},
 		{http.MethodPost, "/diary/entries"},
+		{http.MethodPatch, "/diary/entries/11111111-1111-4111-8111-111111111111"},
+		{http.MethodDelete, "/diary/entries/11111111-1111-4111-8111-111111111111"},
 	} {
 		status, _ := doJSON(t, srv, ep[0], ep[1], "", map[string]any{})
 		if status != http.StatusUnauthorized {
@@ -306,10 +312,14 @@ func TestModule4AuthRecognitionJobAndDiaryFlow(t *testing.T) {
 		t.Fatalf("登入回應異常: %s", raw)
 	}
 
-	// 3. GET /auth/me
+	// 3. GET /auth/me 與 GET /catalog/items 搜尋品項
 	status, raw = doJSON(t, srv, http.MethodGet, "/auth/me", loginResp.Token, nil)
 	if status != http.StatusOK || !strings.Contains(string(raw), `"alice"`) {
 		t.Fatalf("/auth/me = %d %s", status, raw)
+	}
+	status, raw = doJSON(t, srv, http.MethodGet, "/catalog/items?q=糙米&limit=10", loginResp.Token, nil)
+	if status != http.StatusOK || !strings.Contains(string(raw), `"糙米飯"`) || !strings.Contains(string(raw), `"energy_kcal":"176"`) {
+		t.Fatalf("/catalog/items = %d %s", status, raw)
 	}
 
 	// 4. 提交食物照片辨識（202）→ 輪詢 GET /jobs/{id}（200）→ Bob 查詢 Alice 的任務得 404
@@ -355,6 +365,27 @@ func TestModule4AuthRecognitionJobAndDiaryFlow(t *testing.T) {
 		t.Fatalf("跨使用者查任務應回 404，實際 %d", status)
 	}
 
+	// 4b. GET /jobs/{id}/events（SSE 串流）可收到 event: job 且跨使用者回 404
+	sseReq, err := http.NewRequest(http.MethodGet, srv.URL+"/jobs/"+createdJob.ID+"/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseReq.Header.Set("Authorization", "Bearer "+loginResp.Token)
+	sseResp, err := srv.Client().Do(sseReq)
+	if err != nil {
+		t.Fatalf("SSE request: %v", err)
+	}
+	sseBody, _ := io.ReadAll(sseResp.Body)
+	_ = sseResp.Body.Close()
+	if sseResp.StatusCode != http.StatusOK || !strings.Contains(sseResp.Header.Get("Content-Type"), "text/event-stream") ||
+		!strings.Contains(string(sseBody), "event: job\n") || !strings.Contains(string(sseBody), `"succeeded"`) {
+		t.Fatalf("SSE 回應異常: status=%d ct=%q body=%s", sseResp.StatusCode, sseResp.Header.Get("Content-Type"), sseBody)
+	}
+	status, _ = doJSON(t, srv, http.MethodGet, "/jobs/"+createdJob.ID+"/events", "tok-bob", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("跨使用者訂閱 SSE 應回 404，實際 %d", status)
+	}
+
 	// 5. 確認修正並建立飲食紀錄（201）→ Go 計算營養素
 	status, raw = doJSON(t, srv, http.MethodPost, "/diary/entries", loginResp.Token, map[string]any{
 		"meal_type": "lunch",
@@ -375,6 +406,12 @@ func TestModule4AuthRecognitionJobAndDiaryFlow(t *testing.T) {
 	if !strings.Contains(string(raw), `"energy_kcal":"264.00"`) {
 		t.Fatalf("Go 計算熱量應為 264.00，實際 %s", raw)
 	}
+	var createdEntry struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &createdEntry); err != nil || createdEntry.ID == "" {
+		t.Fatalf("解析紀錄 ID 失敗: %s", raw)
+	}
 
 	// 6. 查詢飲食紀錄：Alice 看得到 1 筆，Bob 看到 0 筆（多租戶隔離）
 	status, raw = doJSON(t, srv, http.MethodGet, "/diary/entries?limit=10", loginResp.Token, nil)
@@ -384,6 +421,43 @@ func TestModule4AuthRecognitionJobAndDiaryFlow(t *testing.T) {
 	status, raw = doJSON(t, srv, http.MethodGet, "/diary/entries", "tok-bob", nil)
 	if status != http.StatusOK || strings.TrimSpace(string(raw)) != "[]" {
 		t.Fatalf("Bob GET /diary/entries 應為 []，實際 %d %s", status, raw)
+	}
+
+	// 6b. PATCH /diary/entries/{id} 修改克數重新計算營養素；Bob 修改或刪除回 404
+	status, _ = doJSON(t, srv, http.MethodPatch, "/diary/entries/"+createdEntry.ID, "tok-bob", map[string]any{
+		"items": []map[string]any{{"display_name": "糙米飯", "confirmed_grams": "200"}},
+	})
+	if status != http.StatusNotFound {
+		t.Fatalf("Bob PATCH Alice 紀錄應回 404，實際 %d", status)
+	}
+	status, raw = doJSON(t, srv, http.MethodPatch, "/diary/entries/"+createdEntry.ID, loginResp.Token, map[string]any{
+		"meal_type": "dinner",
+		"note":      "改為晚餐",
+		"items": []map[string]any{
+			{
+				"item_kind":       "food",
+				"item_id":         riceID,
+				"display_name":    "糙米飯",
+				"confirmed_grams": "200",
+			},
+		},
+	})
+	if status != http.StatusOK || !strings.Contains(string(raw), `"energy_kcal":"352.00"`) || !strings.Contains(string(raw), `"dinner"`) {
+		t.Fatalf("PATCH /diary/entries = %d %s", status, raw)
+	}
+
+	// 6c. DELETE /diary/entries/{id} 刪除紀錄（204）→ 再刪回 404
+	status, _ = doJSON(t, srv, http.MethodDelete, "/diary/entries/"+createdEntry.ID, "tok-bob", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("Bob DELETE Alice 紀錄應回 404，實際 %d", status)
+	}
+	status, _ = doJSON(t, srv, http.MethodDelete, "/diary/entries/"+createdEntry.ID, loginResp.Token, nil)
+	if status != http.StatusNoContent {
+		t.Fatalf("DELETE /diary/entries = %d, want 204", status)
+	}
+	status, _ = doJSON(t, srv, http.MethodDelete, "/diary/entries/"+createdEntry.ID, loginResp.Token, nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("重複 DELETE 應回 404，實際 %d", status)
 	}
 
 	// 7. 登出（204）→ 舊 token 失效（401）

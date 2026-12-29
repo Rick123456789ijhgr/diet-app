@@ -113,6 +113,21 @@ class CreateDiaryEntryInput {
   final List<CreateDiaryItemInput> items;
 }
 
+/// 修改飲食紀錄請求輸入（對應 `UpdateDiaryEntryRequest`）。
+class UpdateDiaryEntryInput {
+  const UpdateDiaryEntryInput({
+    required this.items,
+    this.eatenAt,
+    this.mealType,
+    this.note,
+  });
+
+  final DateTime? eatenAt;
+  final MealType? mealType;
+  final String? note;
+  final List<CreateDiaryItemInput> items;
+}
+
 abstract interface class DiaryRepository {
   Future<List<DiaryEntry>> listEntries({
     DateTime? from,
@@ -121,4 +136,8 @@ abstract interface class DiaryRepository {
   });
 
   Future<DiaryEntry> createEntry(CreateDiaryEntryInput input);
+
+  Future<DiaryEntry> updateEntry(String entryId, UpdateDiaryEntryInput input);
+
+  Future<void> deleteEntry(String entryId);
 }
