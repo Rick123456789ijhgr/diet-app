@@ -16,6 +16,7 @@ from typing import Any, get_type_hints
 
 from dietai.devtools.configs import CONFIG_CLASSES
 from dietai.devtools.degradations import Degradation
+from dietai.domain.recognition import RecognitionWarning
 from dietai.preprocess.config import param_info
 from dietai.preprocess.types import CodeFormat, PreprocessWarning, Rung
 
@@ -27,6 +28,7 @@ ENUMS: dict[str, type[Enum]] = {
     "Rung": Rung,
     "CodeFormat": CodeFormat,
     "PreprocessWarning": PreprocessWarning,
+    "RecognitionWarning": RecognitionWarning,
 }
 
 

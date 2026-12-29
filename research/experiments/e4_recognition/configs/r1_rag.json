@@ -1,0 +1,10 @@
+{
+  "name": "r1_rag",
+  "description": "僅啟用 RAG（含無提示兩階段檢索），單次取樣、無統計校正",
+  "config": {
+    "enable_rag": true,
+    "enable_two_stage_rag": true,
+    "enable_self_consistency": false,
+    "enable_calibration": false
+  }
+}

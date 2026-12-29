@@ -1,0 +1,17 @@
+{
+  "name": "r4_full_crop_plate",
+  "description": "完整模組四管線＋模組一食物切菜與盤緣橢圓幾何線索",
+  "config": {
+    "enable_rag": true,
+    "enable_two_stage_rag": true,
+    "enable_self_consistency": true,
+    "enable_calibration": true,
+    "consistency": {
+      "num_samples": 3
+    },
+    "food": {
+      "enable_crop": true,
+      "enable_plate": true
+    }
+  }
+}

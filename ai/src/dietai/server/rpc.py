@@ -21,6 +21,7 @@ from google.protobuf import any_pb2
 from google.rpc import error_details_pb2, status_pb2
 from grpc_status import rpc_status
 
+from dietai.adapters.llm.litellm_client import VlmError
 from dietai.devtools.configs import ConfigError
 from dietai.devtools.images import PathNotFoundError
 from dietai.devtools.scenes import SceneError
@@ -81,6 +82,11 @@ def to_rpc_error(exc: Exception) -> RpcError:
     # OCR 逾時或工作行程結束：與輸入無關，呼叫端稍後重試即可（Go 端對應 503）
     if isinstance(exc, OcrUnavailableError):
         return RpcError(grpc.StatusCode.UNAVAILABLE, "OCR_UNAVAILABLE", str(exc))
+    # VLM 依賴未安裝、呼叫逾時／失敗或回應格式無效：轉譯成結構化錯誤碼而非未分類 INTERNAL
+    if isinstance(exc, VlmError):
+        if exc.reason == "VLM_DEPENDENCY_MISSING":
+            return RpcError(grpc.StatusCode.FAILED_PRECONDITION, exc.reason, str(exc))
+        return RpcError(grpc.StatusCode.UNAVAILABLE, exc.reason, str(exc))
     # 未預期的例外：訊息帶類別名稱方便除錯，traceback 由 unary／stream 記到日誌
     return RpcError(grpc.StatusCode.INTERNAL, "INTERNAL", f"{type(exc).__name__}: {exc}")
 

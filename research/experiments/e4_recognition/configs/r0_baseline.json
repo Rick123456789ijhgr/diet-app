@@ -1,0 +1,10 @@
+{
+  "name": "r0_baseline",
+  "description": "基線：單次取樣，不使用 RAG、自我一致性與統計校正",
+  "config": {
+    "enable_rag": false,
+    "enable_two_stage_rag": false,
+    "enable_self_consistency": false,
+    "enable_calibration": false
+  }
+}

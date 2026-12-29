@@ -5,7 +5,8 @@ Python 只能讀 ``db/`` 定義的 ``ai_*`` view，不得寫入（根目錄 CLAU
 （見任務書 ``docs/tasks/m3-product-db.md`` Phase 1、Phase 4）。
 """
 
+from dietai.adapters.db.calibration import PostgresPortionStore
 from dietai.adapters.db.catalog import PostgresCatalog
 from dietai.adapters.db.memory import InMemoryCatalog
 
-__all__ = ["InMemoryCatalog", "PostgresCatalog"]
+__all__ = ["InMemoryCatalog", "PostgresCatalog", "PostgresPortionStore"]

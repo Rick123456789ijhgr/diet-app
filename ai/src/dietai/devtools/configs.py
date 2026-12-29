@@ -20,6 +20,12 @@ from dietai.preprocess.config import (
     QualityConfig,
     ZxingConfig,
 )
+from dietai.recognition.config import (
+    CalibrationConfig,
+    ConsistencyConfig,
+    RagConfig,
+    RecognitionConfig,
+)
 
 # 讓 config_from_override 的回傳型別跟著傳入的設定類別
 C = TypeVar("C")
@@ -32,6 +38,10 @@ CONFIG_CLASSES: tuple[type[Any], ...] = (
     LabelConfig,
     FoodConfig,
     LabelReadConfig,
+    RagConfig,
+    ConsistencyConfig,
+    CalibrationConfig,
+    RecognitionConfig,
 )
 
 

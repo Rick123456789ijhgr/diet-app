@@ -1,0 +1,65 @@
+syntax = "proto3";
+
+package dietai.v1;
+
+import "dietai/v1/preprocess.proto";
+
+option go_package = "github.com/your-org/diet-app/api/gen/proto/dietai/v1;dietaiv1";
+
+// 食物辨識與校正（模組四，Go → Python）：
+// 食物照片前處理 → RAG 檢索約束 → 自我一致性多次取樣 → 資料庫對齊 → 份量統計校正 → 確定性數值替換。
+// 所有克數與營養素數值皆以十進位字串傳遞（空字串表示缺值，不是 0）。
+// 辨識結果只是候選值：寫入飲食紀錄前須經使用者確認，最終營養素由 Go（internal/nutrition）計算並寫入。
+service RecognitionService {
+  rpc RecognizeFood(RecognizeFoodRequest) returns (RecognizeFoodResponse);
+}
+
+message RecognizeFoodRequest {
+  ImageInput image = 1;
+  string hint = 2; // 選填：使用者補充線索，也作為 RAG 預檢索關鍵字
+  ConfigOverride config = 3; // RecognitionConfig 的 JSON 覆寫
+  optional int64 seed = 4; // 選填：固定隨機種子以利重現與命中快取
+}
+
+message ComputedNutrients {
+  string energy_kcal = 1; // 十進位字串；空字串表示資料庫缺值（非 0）
+  string protein_g = 2;
+  string fat_g = 3;
+  string saturated_fat_g = 4;
+  string trans_fat_g = 5;
+  string carbohydrate_g = 6;
+  string sugar_g = 7;
+  string sodium_mg = 8;
+  repeated string missing_fields = 9;
+}
+
+message CalibrationInfo {
+  string factor = 1; // 校正倍率（十進位字串，未校正為 "1"）
+  string level = 2; // item / category / global / none
+  int32 sample_count = 3;
+}
+
+message GroundedFoodItem {
+  string detected_name = 1; // VLM 辨識出的品名
+  string matched_kind = 2; // product / food；未對齊為空
+  string matched_id = 3; // UUID；未對齊為空
+  string matched_name = 4; // 資料庫中的正式品名；未對齊為空
+  string match_reason = 5; // vlm_index / exact_name / exact_alias / substring / fuzzy
+  double match_score = 6; // 0–1
+  string raw_estimated_grams = 7; // 自我一致性中位數（校正前，十進位字串）
+  string calibrated_grams = 8; // 統計校正後克數（十進位字串）
+  CalibrationInfo calibration = 9;
+  ComputedNutrients nutrients = 10; // 有對齊且有克數與資料庫標示時才填
+  double agreement_ratio = 11; // 多次取樣投票一致度（0–1）
+  double combined_confidence = 12; // agreement_ratio * mean_confidence（0–1）
+  repeated string warnings = 13; // 例如 LOW_CONFIDENCE、UNMATCHED_FOOD、MISSING_NUTRIENTS、PORTION_UNCERTAIN
+  string notes = 14;
+}
+
+message RecognizeFoodResponse {
+  repeated GroundedFoodItem items = 1;
+  repeated string warnings = 2; // 例如 NO_FOOD_DETECTED 與各項警告彙總
+  string prompt_version = 3;
+  string model = 4;
+  int32 sample_count = 5;
+}
