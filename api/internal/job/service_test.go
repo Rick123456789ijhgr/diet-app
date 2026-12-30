@@ -201,3 +201,61 @@ func TestSubscribeForUserStreamsUntilTerminalAndIsolatesUsers(t *testing.T) {
 		t.Fatal("終態重訂閱的 channel 應已關閉")
 	}
 }
+
+func TestShutdownClosesSubscribersAndCancelsInFlight(t *testing.T) {
+	store := NewMemoryStore()
+	svc := NewService(store, WithLogger(quietLogger()))
+
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	j, err := svc.Submit(context.Background(), "user-1", "food_recognition", func(ctx context.Context) (any, error) {
+		close(started)
+		<-ctx.Done()
+		close(cancelled)
+		return nil, ctx.Err()
+	})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	<-started
+
+	_, ch, unsub, err := svc.SubscribeForUser(context.Background(), j.ID, "user-1")
+	if err != nil {
+		t.Fatalf("SubscribeForUser: %v", err)
+	}
+	defer unsub()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if err := svc.Shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("預期 DeadlineExceeded，實際 %v", err)
+	}
+
+	// SSE 訂閱 channel 應立即關閉
+	select {
+	case _, open := <-ch:
+		if open {
+			t.Fatal("Shutdown 後訂閱 channel 應已關閉")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("等待訂閱 channel 關閉逾時")
+	}
+
+	// 進行中任務的 context 應被取消並寫回 failed（不留 running 孤兒）
+	select {
+	case <-cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("進行中任務應在 Shutdown 逾時後被取消")
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		got, err := svc.GetForUser(context.Background(), j.ID, "user-1")
+		if err == nil && got.Status == StatusFailed {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got, _ := svc.GetForUser(context.Background(), j.ID, "user-1")
+	t.Fatalf("預期任務被標記為 failed，實際 %+v", got)
+}

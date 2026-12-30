@@ -2,6 +2,7 @@
 package httpmw
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -74,17 +75,25 @@ func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
 					if v == http.ErrAbortHandler {
 						panic(v)
 					}
+					reqID := requestid.From(r.Context())
 					logger.ErrorContext(r.Context(), "panic",
-						"request_id", requestid.From(r.Context()),
+						"request_id", reqID,
 						"panic", v,
 						"stack", string(debug.Stack()),
 					)
 					if rec.wroteHeader {
 						return
 					}
+					msg := "internal error"
+					if reqID != "" {
+						msg += "；回報問題時請附上 request_id：" + reqID
+					}
 					rec.Header().Set("Content-Type", "application/json; charset=utf-8")
 					rec.WriteHeader(http.StatusInternalServerError)
-					_, _ = rec.Write([]byte(`{"code":"INTERNAL","message":"internal error"}`))
+					_ = json.NewEncoder(rec).Encode(struct {
+						Code    string `json:"code"`
+						Message string `json:"message"`
+					}{Code: "INTERNAL", Message: msg})
 				}
 			}()
 			next.ServeHTTP(rec, r)

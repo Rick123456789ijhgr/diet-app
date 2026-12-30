@@ -66,9 +66,11 @@ type Service struct {
 
 	sem chan struct{}
 
-	mu       sync.Mutex
-	stopping bool
-	wg       sync.WaitGroup
+	mu        sync.Mutex
+	stopping  bool
+	baseCtx   context.Context
+	cancelAll context.CancelFunc
+	wg        sync.WaitGroup
 
 	subMu sync.Mutex
 	subs  map[string]map[chan Job]struct{}
@@ -76,12 +78,15 @@ type Service struct {
 
 // NewService 建立任務服務。
 func NewService(store Store, opts ...Option) *Service {
+	baseCtx, cancelAll := context.WithCancel(context.Background())
 	s := &Service{
 		store:         store,
 		now:           func() time.Time { return time.Now().UTC() },
 		logger:        slog.Default(),
 		maxConcurrent: DefaultMaxConcurrent,
 		taskTimeout:   DefaultTaskTimeout,
+		baseCtx:       baseCtx,
+		cancelAll:     cancelAll,
 		subs:          make(map[string]map[chan Job]struct{}),
 	}
 	for _, opt := range opts {
@@ -231,8 +236,9 @@ func (s *Service) Submit(ctx context.Context, userID, kind string, runner Runner
 		return Job{}, fmt.Errorf("job: 建立任務失敗: %w", err)
 	}
 
-	// 背景執行不沿用 HTTP 請求的 cancel，避免用戶端提早斷線中止任務，但附帶明確逾時與 request_id。
-	bgCtx := context.Background()
+	// 背景執行不沿用 HTTP 請求的 cancel，避免用戶端提早斷線中止任務，
+	// 但繼承 Service 的 baseCtx（停機逾時可主動取消）並附帶明確逾時與 request_id。
+	bgCtx := s.baseCtx
 	if j.RequestID != "" {
 		bgCtx = requestid.With(bgCtx, j.RequestID)
 	}
@@ -240,11 +246,27 @@ func (s *Service) Submit(ctx context.Context, userID, kind string, runner Runner
 	return j, nil
 }
 
-// Shutdown 停止接受新任務並等待進行中的任務完成，或直到 ctx 逾時。
+// CloseSubscribers 立即關閉所有進行中的 SSE 訂閱 channel，
+// 讓 HTTP 優雅停機時不被長連線阻塞（用戶端可於重連後以 GET /jobs/{id} 補齊狀態）。
+func (s *Service) CloseSubscribers() {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	for id, m := range s.subs {
+		for ch := range m {
+			close(ch)
+		}
+		delete(s.subs, id)
+	}
+}
+
+// Shutdown 停止接受新任務、關閉 SSE 訂閱並等待進行中的任務完成；
+// 若 ctx 逾時，會主動取消仍在執行的背景任務，避免資料庫殘留永久 running 狀態。
 func (s *Service) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	s.stopping = true
 	s.mu.Unlock()
+
+	s.CloseSubscribers()
 
 	done := make(chan struct{})
 	go func() {
@@ -254,8 +276,10 @@ func (s *Service) Shutdown(ctx context.Context) error {
 
 	select {
 	case <-done:
+		s.cancelAll()
 		return nil
 	case <-ctx.Done():
+		s.cancelAll()
 		return ctx.Err()
 	}
 }

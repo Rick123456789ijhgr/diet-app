@@ -112,6 +112,15 @@ func (s *Service) SubmitFood(ctx context.Context, in SubmitInput) (job.Job, erro
 }
 
 func decodeBase64Image(encoded string) ([]byte, error) {
+	pad := 0
+	if strings.HasSuffix(encoded, "==") {
+		pad = 2
+	} else if strings.HasSuffix(encoded, "=") {
+		pad = 1
+	}
+	if base64.StdEncoding.DecodedLen(len(encoded))-pad > MaxImageBytes {
+		return nil, &ValidationError{Field: "image_base64", Message: "影像大小超過上限（12 MB）"}
+	}
 	rawBytes, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil || len(rawBytes) == 0 {
 		return nil, &ValidationError{Field: "image_base64", Message: "image_base64 不是合法的 base64 編碼"}

@@ -6,7 +6,9 @@ package aiclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"google.golang.org/grpc"
@@ -84,7 +86,7 @@ func unaryInterceptor(
 	return nil
 }
 
-// 串流（批次、E1）的期限由呼叫端決定，這裡只帶請求 ID。
+// 串流（批次、E1）的期限由呼叫端決定，這裡只帶請求 ID 並自動包裝 RecvMsg／SendMsg 錯誤。
 func streamInterceptor(
 	ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn,
 	method string, streamer grpc.Streamer, opts ...grpc.CallOption,
@@ -93,5 +95,29 @@ func streamInterceptor(
 	if err != nil {
 		return nil, FromError(err)
 	}
-	return s, nil
+	return &wrappedClientStream{ClientStream: s}, nil
+}
+
+type wrappedClientStream struct {
+	grpc.ClientStream
+}
+
+func (w *wrappedClientStream) SendMsg(m any) error {
+	if err := w.ClientStream.SendMsg(m); err != nil {
+		if errors.Is(err, io.EOF) {
+			return err
+		}
+		return FromError(err)
+	}
+	return nil
+}
+
+func (w *wrappedClientStream) RecvMsg(m any) error {
+	if err := w.ClientStream.RecvMsg(m); err != nil {
+		if errors.Is(err, io.EOF) {
+			return err
+		}
+		return FromError(err)
+	}
+	return nil
 }
