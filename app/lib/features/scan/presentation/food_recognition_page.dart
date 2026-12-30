@@ -191,84 +191,132 @@ final Uint8List _debugSampleJpeg = Uint8List.fromList(const <int>[
   0xD9,
 ]);
 
-Future<PickedFoodPhoto?> _defaultFoodPhotoPicker(BuildContext context) async {
-  final pathController = TextEditingController();
-  String? error;
-  try {
-    return await showDialog<PickedFoodPhoto>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('選擇食物照片 · Pick Food Photo'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: pathController,
-                decoration: InputDecoration(
-                  labelText: '本機影像路徑（JPEG / PNG）',
-                  hintText: '/sdcard/DCIM/meal.jpg',
-                  errorText: error,
-                ),
-              ),
-              if (kDebugMode) ...[
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.of(dialogContext).pop(
-                      PickedFoodPhoto(
-                        bytes: _debugSampleJpeg,
-                        label: '除錯測試照片 (sample.jpg)',
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.science_outlined),
-                  label: const Text('使用除錯範例照片 · Use Debug Sample'),
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('取消 · Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                final rawPath = pathController.text.trim();
-                if (rawPath.isEmpty) {
-                  setDialogState(() => error = '請輸入檔案路徑');
-                  return;
-                }
-                try {
-                  final file = File(rawPath);
-                  if (!await file.exists()) {
-                    setDialogState(() => error = '找不到指定檔案');
-                    return;
-                  }
-                  final bytes = await file.readAsBytes();
-                  if (!dialogContext.mounted) return;
-                  Navigator.of(dialogContext).pop(
-                    PickedFoodPhoto(
-                      bytes: bytes,
-                      label: file.uri.pathSegments.isNotEmpty
-                          ? file.uri.pathSegments.last
-                          : rawPath,
-                    ),
-                  );
-                } on Exception {
-                  setDialogState(() => error = '無法讀取檔案內容');
-                }
-              },
-              child: const Text('讀取 · Load'),
-            ),
-          ],
+const int _maxFoodPhotoBytes = 12 * 1024 * 1024;
+
+bool _isSupportedImageBytes(Uint8List bytes) {
+  if (bytes.length >= 3 &&
+      bytes[0] == 0xFF &&
+      bytes[1] == 0xD8 &&
+      bytes[2] == 0xFF) {
+    return true;
+  }
+  const pngHeader = <int>[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+  if (bytes.length >= pngHeader.length) {
+    for (var i = 0; i < pngHeader.length; i++) {
+      if (bytes[i] != pngHeader[i]) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+Future<PickedFoodPhoto?> _defaultFoodPhotoPicker(BuildContext context) {
+  return showDialog<PickedFoodPhoto>(
+    context: context,
+    builder: (_) => const _FoodPhotoPickerDialog(),
+  );
+}
+
+/// 獨立 StatefulWidget 對話框，確保 `TextEditingController` 於退場動畫結束後由 `State.dispose()` 釋放。
+class _FoodPhotoPickerDialog extends StatefulWidget {
+  const _FoodPhotoPickerDialog();
+
+  @override
+  State<_FoodPhotoPickerDialog> createState() => _FoodPhotoPickerDialogState();
+}
+
+class _FoodPhotoPickerDialogState extends State<_FoodPhotoPickerDialog> {
+  final _pathController = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _pathController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadLocalFile() async {
+    final rawPath = _pathController.text.trim();
+    if (rawPath.isEmpty) {
+      setState(() => _error = '請輸入檔案路徑');
+      return;
+    }
+    try {
+      final file = File(rawPath);
+      if (!await file.exists()) {
+        if (mounted) setState(() => _error = '找不到指定檔案');
+        return;
+      }
+      final length = await file.length();
+      if (length <= 0 || length > _maxFoodPhotoBytes) {
+        if (mounted) setState(() => _error = '影像大小須介於 1 B 至 12 MB 之間');
+        return;
+      }
+      final bytes = await file.readAsBytes();
+      if (!_isSupportedImageBytes(bytes)) {
+        if (mounted) setState(() => _error = '僅支援 JPEG 或 PNG 影像格式');
+        return;
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop(
+        PickedFoodPhoto(
+          bytes: bytes,
+          label: file.uri.pathSegments.isNotEmpty
+              ? file.uri.pathSegments.last
+              : rawPath,
         ),
+      );
+    } on Exception {
+      if (mounted) setState(() => _error = '無法讀取檔案內容');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('選擇食物照片 · Pick Food Photo'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (kDebugMode) ...[
+            TextField(
+              controller: _pathController,
+              decoration: InputDecoration(
+                labelText: '本機影像路徑（JPEG / PNG，除錯用）',
+                hintText: '/sdcard/DCIM/meal.jpg',
+                errorText: _error,
+              ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.of(context).pop(
+                  PickedFoodPhoto(
+                    bytes: _debugSampleJpeg,
+                    label: '除錯測試照片 (sample.jpg)',
+                  ),
+                );
+              },
+              icon: const Icon(Icons.science_outlined),
+              label: const Text('使用除錯範例照片 · Use Debug Sample'),
+            ),
+          ] else
+            const Text('正式版已停用手動本機路徑輸入，請透過系統相機或相簿選取食物照片。'),
+        ],
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消 · Cancel'),
+        ),
+        if (kDebugMode)
+          FilledButton(
+            onPressed: _loadLocalFile,
+            child: const Text('讀取 · Load'),
+          ),
+      ],
     );
-  } finally {
-    pathController.dispose();
   }
 }
 
@@ -323,7 +371,8 @@ class FoodRecognitionPage extends ConsumerStatefulWidget {
       _FoodRecognitionPageState();
 }
 
-class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage> {
+class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage>
+    with WidgetsBindingObserver {
   static final RegExp _positiveDecimalPattern = RegExp(r'^[0-9]+(\.[0-9]+)?$');
   static const int _maxPollAttempts = 60;
 
@@ -340,10 +389,45 @@ class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage> {
   bool _isSaving = false;
   String? _errorMessage;
   int _pollEpoch = 0;
+  StreamSubscription<RecognitionJob>? _sseSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshInFlightJobOnResume();
+    }
+  }
+
+  void _cancelSse() {
+    final sub = _sseSubscription;
+    _sseSubscription = null;
+    if (sub != null) {
+      unawaited(sub.cancel());
+    }
+  }
+
+  /// 回到前景時以 `GET /jobs/{id}` 補齊未完成任務狀態（`app/CLAUDE.md` 規則）。
+  void _refreshInFlightJobOnResume() {
+    final activeJob = _job;
+    if (!mounted || activeJob == null || activeJob.status.isTerminal || _isSubmitting) {
+      return;
+    }
+    _cancelSse();
+    final epoch = ++_pollEpoch;
+    unawaited(_pollJobUntilDone(activeJob.id, epoch));
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollEpoch++;
+    _cancelSse();
     _hintController.dispose();
     _noteController.dispose();
     for (final c in _candidates) {
@@ -379,6 +463,7 @@ class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage> {
       return;
     }
     FocusScope.of(context).unfocus();
+    _cancelSse();
     final epoch = ++_pollEpoch;
     setState(() {
       _isSubmitting = true;
@@ -423,37 +508,56 @@ class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage> {
     }
   }
 
-  /// 優先以 SSE（`GET /jobs/{id}/events`）接收即時進度；斷線或未達終態時自動退回 `GET /jobs/{id}` 輪詢。
+  /// 優先以 SSE（`GET /jobs/{id}/events`）接收即時進度；斷線、逾時或未達終態時自動退回 `GET /jobs/{id}` 輪詢。
   Future<void> _watchOrPollJob(String jobId, int epoch) async {
+    _cancelSse();
     setState(() => _isPolling = true);
     final repo = ref.read(foodRecognitionRepositoryProvider);
+    final done = Completer<void>();
+    var reachedTerminal = false;
+    var unauthorized = false;
 
-    try {
-      await for (final current in repo.watchJobEvents(jobId)) {
-        if (!mounted || epoch != _pollEpoch) return;
-        setState(() => _job = current);
-        if (current.status.isTerminal) {
-          setState(() => _isPolling = false);
-          _applyJobResult(current);
+    final sub = repo.watchJobEvents(jobId).listen(
+      (current) {
+        if (!mounted || epoch != _pollEpoch) {
+          _cancelSse();
+          if (!done.isCompleted) done.complete();
           return;
         }
-      }
-    } on ApiException catch (e) {
-      if (!mounted || epoch != _pollEpoch) return;
-      if (e.statusCode == 401) {
-        ref.read(authStateProvider.notifier).clearExpiredSession(e.message);
-        setState(() {
-          _isPolling = false;
-          _errorMessage = e.message;
-        });
-        return;
-      }
-      // 其他 SSE 連線錯誤退回輪詢補齊結果（app/CLAUDE.md）。
-    } on Exception {
-      if (!mounted || epoch != _pollEpoch) return;
-    }
+        setState(() => _job = current);
+        if (current.status.isTerminal) {
+          reachedTerminal = true;
+          _cancelSse();
+          setState(() => _isPolling = false);
+          _applyJobResult(current);
+          if (!done.isCompleted) done.complete();
+        }
+      },
+      onError: (Object error, StackTrace _) {
+        _cancelSse();
+        if (mounted && epoch == _pollEpoch && error is ApiException && error.statusCode == 401) {
+          unauthorized = true;
+          ref.read(authStateProvider.notifier).clearExpiredSession(error.message);
+          setState(() {
+            _isPolling = false;
+            _errorMessage = error.message;
+          });
+        }
+        // 其他 SSE 連線錯誤或逾時退回輪詢補齊結果（app/CLAUDE.md）。
+        if (!done.isCompleted) done.complete();
+      },
+      onDone: () {
+        _sseSubscription = null;
+        if (!done.isCompleted) done.complete();
+      },
+      cancelOnError: true,
+    );
+    _sseSubscription = sub;
+    await done.future;
 
-    if (!mounted || epoch != _pollEpoch) return;
+    if (!mounted || epoch != _pollEpoch || reachedTerminal || unauthorized) {
+      return;
+    }
     await _pollJobUntilDone(jobId, epoch);
   }
 
@@ -461,6 +565,7 @@ class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage> {
     setState(() => _isPolling = true);
     final repo = ref.read(foodRecognitionRepositoryProvider);
     final interval = ref.read(jobPollIntervalProvider);
+    var consecutiveNetworkErrors = 0;
 
     for (var attempt = 0; attempt < _maxPollAttempts; attempt++) {
       if (attempt > 0) {
@@ -470,6 +575,7 @@ class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage> {
       try {
         final current = await repo.getJob(jobId);
         if (!mounted || epoch != _pollEpoch) return;
+        consecutiveNetworkErrors = 0;
         setState(() => _job = current);
         if (current.status.isTerminal) {
           setState(() => _isPolling = false);
@@ -480,6 +586,17 @@ class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage> {
         if (!mounted || epoch != _pollEpoch) return;
         if (e.statusCode == 401) {
           ref.read(authStateProvider.notifier).clearExpiredSession(e.message);
+          setState(() {
+            _isPolling = false;
+            _errorMessage = e.message;
+          });
+          return;
+        }
+        final isTransient =
+            e.code == 'NETWORK_ERROR' || e.code == 'NETWORK_TIMEOUT';
+        if (isTransient && consecutiveNetworkErrors < 2) {
+          consecutiveNetworkErrors++;
+          continue;
         }
         setState(() {
           _isPolling = false;
@@ -488,6 +605,10 @@ class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage> {
         return;
       } on Exception {
         if (!mounted || epoch != _pollEpoch) return;
+        if (consecutiveNetworkErrors < 2) {
+          consecutiveNetworkErrors++;
+          continue;
+        }
         setState(() {
           _isPolling = false;
           _errorMessage = '查詢辨識任務失敗，可按「重新查詢」繼續取得結果。';
@@ -1145,44 +1266,49 @@ class _CatalogSearchDialog extends ConsumerStatefulWidget {
 class _CatalogSearchDialogState extends ConsumerState<_CatalogSearchDialog> {
   late final TextEditingController _queryController;
   List<CatalogSearchItem> _results = const [];
-  bool _isLoading = false;
+  bool _isLoading = true;
   String? _error;
+  int _searchRequestId = 0;
 
   @override
   void initState() {
     super.initState();
     _queryController = TextEditingController(text: widget.initialQuery);
-    unawaited(_search());
+    unawaited(Future<void>.microtask(_search));
   }
 
   @override
   void dispose() {
+    _searchRequestId++;
     _queryController.dispose();
     super.dispose();
   }
 
   Future<void> _search() async {
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
+    final reqId = ++_searchRequestId;
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
     try {
       final items = await ref
           .read(catalogRepositoryProvider)
           .search(query: _queryController.text.trim());
-      if (!mounted) return;
+      if (!mounted || reqId != _searchRequestId) return;
       setState(() {
         _results = items;
         _isLoading = false;
       });
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || reqId != _searchRequestId) return;
       setState(() {
         _isLoading = false;
         _error = e.message;
       });
     } on Exception {
-      if (!mounted) return;
+      if (!mounted || reqId != _searchRequestId) return;
       setState(() {
         _isLoading = false;
         _error = '搜尋食物清單失敗，請稍後再試。';

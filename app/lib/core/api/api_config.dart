@@ -36,7 +36,15 @@ bool isValidApiBaseUrl(String raw) {
 
 class ApiBaseUrlNotifier extends Notifier<String> {
   @override
-  String build() => normalizeBaseUrl(defaultApiBaseUrl);
+  String build() {
+    final normalized = normalizeBaseUrl(defaultApiBaseUrl);
+    if (kReleaseMode && !isValidApiBaseUrl(normalized)) {
+      throw StateError(
+        '正式版建置必須透過 --dart-define=API_BASE_URL=https://... 指定合法的 HTTPS API 位址。',
+      );
+    }
+    return normalized;
+  }
 
   /// 更新目前開發連線用的 Go API 基底網址。
   bool update(String raw) {
