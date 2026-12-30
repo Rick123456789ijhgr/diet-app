@@ -6,6 +6,7 @@ API 金鑰只透過環境變數由 LiteLLM 讀取，本專案不將金鑰寫入�
 from __future__ import annotations
 
 import base64
+import logging
 from typing import Any
 
 from dietai.domain.recognition import (
@@ -13,6 +14,8 @@ from dietai.domain.recognition import (
     VlmResponse,
     parse_vlm_items_json,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class VlmError(RuntimeError):
@@ -94,7 +97,19 @@ class LiteLlmVlmClient:
         try:
             raw_resp = litellm.completion(**kwargs)
         except Exception as exc:
-            raise VlmError(f"呼叫 VLM 失敗：{exc}", reason="VLM_CALL_FAILED") from exc
+            detail = str(exc)
+            if self._api_key:
+                detail = detail.replace(self._api_key, "***")
+            logger.warning(
+                "VLM 呼叫失敗（model=%s, err_type=%s）: %s",
+                self._model,
+                type(exc).__name__,
+                detail,
+            )
+            raise VlmError(
+                "呼叫外部辨識模型失敗，請稍後再試",
+                reason="VLM_CALL_FAILED",
+            ) from exc
 
         raw_text = _extract_message_content(raw_resp)
         try:

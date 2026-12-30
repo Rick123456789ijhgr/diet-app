@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from dietai.devtools.configs import config_from_override
+from dietai.config_override import config_from_override
 from dietai.domain.food import FoodCatalog, ItemKind, normalize_alias
 from dietai.domain.recognition import VlmClient
 from dietai.evaluation.barcode import new_run_dir

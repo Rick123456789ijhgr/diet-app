@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
@@ -46,14 +46,17 @@ class PostgresPortionStore:
                 if item_kind in ("product", "food") and item_id is not None:
                     uid = item_id if isinstance(item_id, UUID) else UUID(str(item_id))
                     key = (cast(ItemKind, item_kind), uid)
-                pred_dec = (
-                    clean_decimal(predicted)
-                    if isinstance(predicted, Decimal)
-                    else Decimal(str(predicted))
-                )
-                act_dec = (
-                    clean_decimal(actual) if isinstance(actual, Decimal) else Decimal(str(actual))
-                )
+                if predicted is None or actual is None:
+                    continue
+                try:
+                    raw_pred = (
+                        predicted if isinstance(predicted, Decimal) else Decimal(str(predicted))
+                    )
+                    raw_act = actual if isinstance(actual, Decimal) else Decimal(str(actual))
+                    pred_dec = clean_decimal(raw_pred)
+                    act_dec = clean_decimal(raw_act)
+                except (InvalidOperation, ValueError):
+                    continue
                 if pred_dec is None or act_dec is None:
                     continue
                 rows.append(

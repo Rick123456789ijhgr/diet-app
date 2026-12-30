@@ -121,11 +121,16 @@ class RecognitionServicer(ImageServicer, recognition_pb2_grpc.RecognitionService
             except Exception as exc:
                 with self._lock:
                     fallback_snapshot = self._catalog_snapshot
+                    if fallback_snapshot is not None and self._cache_ttl > 0.0:
+                        # 失敗沿用舊快取時延後重試，避免每筆請求重複衝擊故障中的 DB
+                        backoff = min(self._cache_ttl, 30.0)
+                        self._catalog_loaded_at = self._clock() - self._cache_ttl + backoff
                 if fallback_snapshot is None:
+                    logger.warning("首次載入食物清單失敗：%s", exc)
                     raise RpcError(
                         grpc.StatusCode.UNAVAILABLE,
                         "CATALOG_UNAVAILABLE",
-                        f"無法讀取食物清單：{exc}",
+                        "無法讀取食物清單，請稍後再試",
                     ) from exc
                 logger.warning("重新載入食物清單失敗，沿用舊快取：%s", exc)
             else:
@@ -136,14 +141,27 @@ class RecognitionServicer(ImageServicer, recognition_pb2_grpc.RecognitionService
                     self._retrievers.clear()
 
         with self._lock:
-            assert self._catalog_snapshot is not None
-            retriever = self._retrievers.get(rag_cfg)
-            if retriever is None:
-                retriever = CatalogRetriever(self._catalog_snapshot, rag_cfg)
+            snapshot_for_build = self._catalog_snapshot
+            cached = self._retrievers.get(rag_cfg)
+            if cached is not None:
+                return cached
+        if snapshot_for_build is None:
+            raise RpcError(
+                grpc.StatusCode.UNAVAILABLE,
+                "CATALOG_UNAVAILABLE",
+                "無法讀取食物清單，請稍後再試",
+            )
+        # 在鎖外建立檢索索引，避免 CPU 密集操作阻塞其他辨識執行緒
+        built = CatalogRetriever(snapshot_for_build, rag_cfg)
+        with self._lock:
+            if self._catalog_snapshot is snapshot_for_build:
+                existing = self._retrievers.get(rag_cfg)
+                if existing is not None:
+                    return existing
                 if len(self._retrievers) >= 16:
                     self._retrievers.clear()
-                self._retrievers[rag_cfg] = retriever
-            return retriever
+                self._retrievers[rag_cfg] = built
+            return built
 
     def _get_calibrator(self, cal_cfg: CalibrationConfig) -> PortionCalibrator | None:
         if self._static_calibrator is not None:
@@ -171,6 +189,9 @@ class RecognitionServicer(ImageServicer, recognition_pb2_grpc.RecognitionService
                 with self._lock:
                     if self._observations is None:
                         return None
+                    if self._cache_ttl > 0.0:
+                        backoff = min(self._cache_ttl, 30.0)
+                        self._observations_loaded_at = self._clock() - self._cache_ttl + backoff
             else:
                 with self._lock:
                     self._observations = obs
@@ -178,15 +199,23 @@ class RecognitionServicer(ImageServicer, recognition_pb2_grpc.RecognitionService
                     self._calibrators.clear()
 
         with self._lock:
-            if self._observations is None:
+            obs_for_fit = self._observations
+            if obs_for_fit is None:
                 return None
-            cal = self._calibrators.get(cal_cfg)
-            if cal is None:
-                cal = PortionCalibrator.fit(self._observations, cal_cfg)
+            cached = self._calibrators.get(cal_cfg)
+            if cached is not None:
+                return cached
+        # 在鎖外擬合階層校正模型，避免阻塞並行請求
+        built = PortionCalibrator.fit(obs_for_fit, cal_cfg)
+        with self._lock:
+            if self._observations is obs_for_fit:
+                existing = self._calibrators.get(cal_cfg)
+                if existing is not None:
+                    return existing
                 if len(self._calibrators) >= 16:
                     self._calibrators.clear()
-                self._calibrators[cal_cfg] = cal
-            return cal
+                self._calibrators[cal_cfg] = built
+            return built
 
     @unary_on(LLM_EXECUTOR)
     def RecognizeFood(

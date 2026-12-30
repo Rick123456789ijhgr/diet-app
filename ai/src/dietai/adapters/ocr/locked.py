@@ -23,3 +23,10 @@ class LockedOcr:
     def __call__(self, img: Image) -> list[OcrBox]:
         with self._lock:
             return self.engine(img)
+
+    def close(self) -> None:
+        """在持有互斥鎖下關閉底層引擎，避免停機時與進行中的辨識發生競態。"""
+        with self._lock:
+            close = getattr(self.engine, "close", None)
+            if callable(close):
+                close()

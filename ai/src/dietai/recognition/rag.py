@@ -30,8 +30,8 @@ _CONTROL_OR_WS_RE = re.compile(r"[\x00-\x1f\x7f\r\n\t]+")
 
 
 def _sanitize_prompt_text(text: str, *, max_len: int) -> str:
-    """移除控制字元與換行並截斷長度，降低使用者線索或品名造成的提示注入風險。"""
-    cleaned = _CONTROL_OR_WS_RE.sub(" ", text).strip()
+    """移除控制字元、換行與尖括號並截斷長度，降低使用者線索或品名破壞 XML 提示標籤的風險。"""
+    cleaned = _CONTROL_OR_WS_RE.sub(" ", text).replace("<", " ").replace(">", " ").strip()
     if len(cleaned) > max_len:
         return cleaned[:max_len].rstrip()
     return cleaned
