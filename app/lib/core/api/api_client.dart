@@ -338,7 +338,8 @@ class ApiClient {
     } on FormatException {
       // 回傳非 JSON 時改用狀態碼建立錯誤。
     }
-    if (parsed.statusCode == 401 && (_tokenGetter?.call()?.isNotEmpty ?? false)) {
+    if (parsed.statusCode == 401 &&
+        (_tokenGetter?.call()?.isNotEmpty ?? false)) {
       _onUnauthorized?.call(parsed.message);
     }
     return parsed;

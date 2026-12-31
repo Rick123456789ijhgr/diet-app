@@ -747,7 +747,9 @@ class _LogToDiaryDialogState extends State<_LogToDiaryDialog> {
       setState(() => _error = '請輸入大於 0 的數字');
       return;
     }
-    Navigator.of(context).pop((_selectedMeal, raw, _noteController.text.trim()));
+    Navigator.of(
+      context,
+    ).pop((_selectedMeal, raw, _noteController.text.trim()));
   }
 
   @override

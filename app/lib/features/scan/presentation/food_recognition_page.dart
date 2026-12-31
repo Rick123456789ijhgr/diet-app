@@ -415,7 +415,10 @@ class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage>
   /// 回到前景時以 `GET /jobs/{id}` 補齊未完成任務狀態（`app/CLAUDE.md` 規則）。
   void _refreshInFlightJobOnResume() {
     final activeJob = _job;
-    if (!mounted || activeJob == null || activeJob.status.isTerminal || _isSubmitting) {
+    if (!mounted ||
+        activeJob == null ||
+        activeJob.status.isTerminal ||
+        _isSubmitting) {
       return;
     }
     _cancelSse();
@@ -517,41 +520,48 @@ class _FoodRecognitionPageState extends ConsumerState<FoodRecognitionPage>
     var reachedTerminal = false;
     var unauthorized = false;
 
-    final sub = repo.watchJobEvents(jobId).listen(
-      (current) {
-        if (!mounted || epoch != _pollEpoch) {
-          _cancelSse();
-          if (!done.isCompleted) done.complete();
-          return;
-        }
-        setState(() => _job = current);
-        if (current.status.isTerminal) {
-          reachedTerminal = true;
-          _cancelSse();
-          setState(() => _isPolling = false);
-          _applyJobResult(current);
-          if (!done.isCompleted) done.complete();
-        }
-      },
-      onError: (Object error, StackTrace _) {
-        _cancelSse();
-        if (mounted && epoch == _pollEpoch && error is ApiException && error.statusCode == 401) {
-          unauthorized = true;
-          ref.read(authStateProvider.notifier).clearExpiredSession(error.message);
-          setState(() {
-            _isPolling = false;
-            _errorMessage = error.message;
-          });
-        }
-        // 其他 SSE 連線錯誤或逾時退回輪詢補齊結果（app/CLAUDE.md）。
-        if (!done.isCompleted) done.complete();
-      },
-      onDone: () {
-        _sseSubscription = null;
-        if (!done.isCompleted) done.complete();
-      },
-      cancelOnError: true,
-    );
+    final sub = repo
+        .watchJobEvents(jobId)
+        .listen(
+          (current) {
+            if (!mounted || epoch != _pollEpoch) {
+              _cancelSse();
+              if (!done.isCompleted) done.complete();
+              return;
+            }
+            setState(() => _job = current);
+            if (current.status.isTerminal) {
+              reachedTerminal = true;
+              _cancelSse();
+              setState(() => _isPolling = false);
+              _applyJobResult(current);
+              if (!done.isCompleted) done.complete();
+            }
+          },
+          onError: (Object error, StackTrace _) {
+            _cancelSse();
+            if (mounted &&
+                epoch == _pollEpoch &&
+                error is ApiException &&
+                error.statusCode == 401) {
+              unauthorized = true;
+              ref
+                  .read(authStateProvider.notifier)
+                  .clearExpiredSession(error.message);
+              setState(() {
+                _isPolling = false;
+                _errorMessage = error.message;
+              });
+            }
+            // 其他 SSE 連線錯誤或逾時退回輪詢補齊結果（app/CLAUDE.md）。
+            if (!done.isCompleted) done.complete();
+          },
+          onDone: () {
+            _sseSubscription = null;
+            if (!done.isCompleted) done.complete();
+          },
+          cancelOnError: true,
+        );
     _sseSubscription = sub;
     await done.future;
 
