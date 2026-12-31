@@ -109,13 +109,19 @@ func run(logger *slog.Logger) error {
 		return err
 	case <-ctx.Done():
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if jobSvc != nil {
+		// 先關閉進行中的 SSE 訂閱，避免長連線佔滿 srv.Shutdown 期限。
+		jobSvc.CloseSubscribers()
+	}
+	httpShutdownCtx, httpCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer httpCancel()
+	if err := srv.Shutdown(httpShutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	if jobSvc != nil {
-		if err := jobSvc.Shutdown(shutdownCtx); err != nil {
+		jobShutdownCtx, jobCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer jobCancel()
+		if err := jobSvc.Shutdown(jobShutdownCtx); err != nil {
 			logger.Warn("job service shutdown timed out", "err", err)
 		}
 	}

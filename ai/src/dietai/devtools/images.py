@@ -131,6 +131,9 @@ def decode_image(data: bytes) -> Image:
     return np.asarray(img, dtype=np.uint8)
 
 
+MAX_IMAGE_FILE_BYTES = 32 * 1024 * 1024
+
+
 def load_image(path: str | Path) -> Image:
     """讀取本機影像（支援含中文的 Windows 路徑）。
 
@@ -140,23 +143,29 @@ def load_image(path: str | Path) -> Image:
     resolved = guard_path(path)
     if not resolved.is_file():
         raise PathNotFoundError(f"找不到檔案：{resolved}")
+    size = resolved.stat().st_size
+    if size > MAX_IMAGE_FILE_BYTES:
+        raise ValueError(f"影像檔案過大（{size} bytes），超過上限 {MAX_IMAGE_FILE_BYTES} bytes")
     return decode_image(resolved.read_bytes())
 
 
 def list_images(
     folder: str | Path, recursive: bool = False, limit: int | None = None
 ) -> list[Path]:
-    """列出資料夾中的影像檔（依路徑排序），自動略過 test split 下的檔案。"""
+    """列出資料夾中的影像檔（依路徑排序），自動略過 test split 與指向 test split 的符號連結。"""
     root = guard_path(folder)
     if not root.is_dir():
         raise PathNotFoundError(f"不是資料夾：{root}")
     pattern = "**/*" if recursive else "*"
-    # 遞迴時資料夾底下可能有 splits/test，逐檔再檢查一次。先排序再截斷，
-    # 同一資料夾每次取到的前 limit 張相同，結果可重現
+    # 遞迴時資料夾底下可能有 splits/test 或指向 test split 的 symlink，
+    # 逐檔同時檢查未解析與解析後路徑。先排序再截斷，同一資料夾每次結果可重現
     found = sorted(
         p
         for p in root.glob(pattern)
-        if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES and not is_test_split(p)
+        if p.is_file()
+        and p.suffix.lower() in IMAGE_SUFFIXES
+        and not is_test_split(p)
+        and not is_test_split(p.resolve())
     )
     return found[:limit] if limit is not None else found
 

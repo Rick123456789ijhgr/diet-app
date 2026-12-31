@@ -77,7 +77,10 @@ class OcrSetup:
     error: str
 
     def close(self) -> None:
-        close = getattr(self.raw, "close", None)
+        # 優先經由外層鎖（LockedOcr）關閉，避免與進行中的 OCR 請求競態
+        inner = getattr(self.engine, "engine", None)
+        target = inner if callable(getattr(inner, "close", None)) else self.raw
+        close = getattr(target, "close", None)
         if callable(close):
             close()
 
@@ -208,6 +211,9 @@ def main() -> None:
             )
     finally:
         ocr.close()
+        from dietai.server.label import OCR_EXECUTOR
+
+        OCR_EXECUTOR.shutdown(wait=False)
         LLM_EXECUTOR.shutdown(wait=False)
 
 

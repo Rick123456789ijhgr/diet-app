@@ -87,8 +87,9 @@ def to_rpc_error(exc: Exception) -> RpcError:
         if exc.reason == "VLM_DEPENDENCY_MISSING":
             return RpcError(grpc.StatusCode.FAILED_PRECONDITION, exc.reason, str(exc))
         return RpcError(grpc.StatusCode.UNAVAILABLE, exc.reason, str(exc))
-    # 未預期的例外：訊息帶類別名稱方便除錯，traceback 由 unary／stream 記到日誌
-    return RpcError(grpc.StatusCode.INTERNAL, "INTERNAL", f"{type(exc).__name__}: {exc}")
+    # 未預期的例外：僅帶類別名稱方便除錯，不把底層例外細節（如連線字串或金鑰）外洩至 RPC 訊息；
+    # 完整 traceback 由 unary／stream 寫入伺服器端日誌。
+    return RpcError(grpc.StatusCode.INTERNAL, "INTERNAL", f"伺服器內部錯誤（{type(exc).__name__}）")
 
 
 def to_status(err: RpcError) -> grpc.Status:

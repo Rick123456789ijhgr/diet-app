@@ -178,12 +178,17 @@ func validateDraft(d Draft) error {
 	if d.ContentUnit != nil && *d.ContentUnit != "g" && *d.ContentUnit != "ml" {
 		return &InvalidError{"INVALID_DRAFT", "content_unit", "單位只能是 g 或 ml"}
 	}
-	positive := map[string]*float64{
-		"net_content": d.NetContent, "serving_size": d.ServingSize, "servings_per_package": d.ServingsPerPackage,
+	positive := []struct {
+		name string
+		v    *float64
+	}{
+		{"net_content", d.NetContent},
+		{"serving_size", d.ServingSize},
+		{"servings_per_package", d.ServingsPerPackage},
 	}
-	for name, v := range positive {
-		if v != nil && !inRange(*v, false) {
-			return &InvalidError{"INVALID_DRAFT", name, name + " 必須大於 0，最多兩位小數"}
+	for _, p := range positive {
+		if p.v != nil && !inRange(*p.v, false) {
+			return &InvalidError{"INVALID_DRAFT", p.name, p.name + " 必須大於 0，最多兩位小數"}
 		}
 	}
 	if d.Nutrition != nil {

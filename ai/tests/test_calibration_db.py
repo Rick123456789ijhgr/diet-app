@@ -110,3 +110,24 @@ def test_postgres_portion_store_validates_args() -> None:
         PostgresPortionStore("   ")
     with pytest.raises(ValueError):
         PostgresPortionStore("postgresql://localhost/diet", max_rows=0)
+
+
+def test_postgres_portion_store_skips_null_and_non_finite_values() -> None:
+    executed: list[tuple[str, Any]] = []
+    rows: list[tuple[Any, ...]] = [
+        ("food", FOOD_ID, "穀物類", None, Decimal("100")),
+        ("food", FOOD_ID, "穀物類", Decimal("100"), None),
+        ("food", FOOD_ID, "穀物類", float("nan"), Decimal("100")),
+        ("food", FOOD_ID, "穀物類", Decimal("100"), Decimal("Infinity")),
+        ("food", FOOD_ID, "穀物類", "not-a-number", Decimal("100")),
+        ("food", FOOD_ID, "穀物類", Decimal("120"), Decimal("110")),
+    ]
+    conn = _FakeConnection(rows, executed)
+    store = PostgresPortionStore(
+        "postgresql://diet_ai_readonly@localhost/diet",
+        connect=lambda _dsn: conn,
+    )
+    obs = store.observations()
+    assert len(obs) == 1
+    assert obs[0].predicted_grams == Decimal("120")
+    assert obs[0].actual_grams == Decimal("110")

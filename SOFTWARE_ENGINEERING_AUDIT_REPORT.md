@@ -1,995 +1,629 @@
-# 飲食紀錄系統（diet-app）軟體工程品質與 Clean Code 全面稽核報告
+# 軟體工程品質與 Clean Code 全面稽核報告（Phase 1：Audit Only）
 
-- **稽核階段**：Phase 1（Audit Only — 唯讀檢查與分析，未修改任何專案原始碼、規格、資料庫結構、套件或 Git 歷史）
-- **稽核基準提交**：`cc29c0d`（`main` 分支，合併 PR #164 後之乾淨工作樹）
-- **稽核日期**：2026-12-28
-- **稽核角色**：Senior Software Engineer / Software Architect / Clean Code Reviewer / Software QA Engineer / Application Security Reviewer
-- **稽核方法**：靜態程式碼全量審閱（`api/`、`ai/`、`workbench/`、`app/`、`db/`、`openapi/`、`proto/`、`research/`、`deploy/`、`scripts/`、`docs/`）＋ 實際執行各服務測試、型別檢查、Lint、格式化與套件安全掃描取得實測證據。
+- **稽核日期**：2026-12-30
+- **稽核對象**：`c:\Users\User\diet-app`（分支 `feat/m4-phase6-catalog-diary-sse`，Commit `9f0d741`）
+- **稽核範圍**：`api/`（Go 主伺服器）、`ai/`（Python 外掛服務）、`app/`（Flutter APP）、`workbench/`（React 開發工作台）、`db/`（PostgreSQL Migrations）、`openapi/`、`proto/`、`deploy/`、`research/`、`.github/`、`docs/`
+- **稽核階段**：**Phase 1（僅檢查與分析，未修改任何專案原始碼、設定、資料庫或 Git 歷史）**
 
 ---
 
-## 1. Executive Summary（執行摘要）
+## 1. Executive Summary
 
 ### 專案整體品質評估
+本專案是一個架構規劃相當清晰、工程紀律明顯高於一般專題／初期產品水準的多服務單一倉儲（Monorepo）系統。團隊已建立明確的「不可違反規則」（根目錄與各服務 `CLAUDE.md`）、規格優先流程（OpenAPI 3.1 + Protobuf/Buf）、架構決策紀錄（ADR），並實際貫徹「營養數值由確定性程式計算」、「Go 為資料庫唯一寫入者」、「Python 唯讀視圖隔離」、「LLM 金鑰不進入 APP 與 Go」等核心防線。靜態檢查工具鏈（`gofmt`、`go vet`、`ruff`、`mypy`、ESLint、Prettier、`tsc`、`buf lint`）在本次實測中全數零錯誤通過。
 
-`diet-app` 是一個工程紀律顯著高於一般專題或早期產品水準的多服務 Monorepo 專案。團隊已建立明確的跨服務契約（OpenAPI 3.1 ＋ Protobuf/gRPC）、八條「不可違反的規則」、ADR 架構決策紀錄，並完成過兩輪系統化的內部 Code Review（第一輪 M1、第二輪 M2，PR #112–#147）。核心領域的關注點分離、確定性營養數值計算（避免浮點數與 LLM 幻覺數值寫入）、資料庫唯讀隔離（`ai_reader` ＋ `ai_*` views）與研究測試集鎖定（Rule 7）皆有紮實實作與自動化測試護欄。
-
-然而，在以**現代軟體工程團隊與長期產品化標準**全面檢視後，專案目前存在 **0 項 Critical、13 項 High、16 項 Medium、10 項 Low、4 項 Info** 問題，主要集中在四個領域：
-
-1. **安全性與縱深防禦缺口**：Go 認證模組存在全域登入鎖定 DoS 風險；Workbench JSON 1 MB 上限可透過 `Content-Type: multipart/` 繞過至 32 MB；冷啟動前處理將原始內部錯誤寫入 DB 並回傳（違反 `api/CLAUDE.md`）；`dev.mjs` 在特定環境下會把寫入權限 `DATABASE_URL` 洩漏給 Python（違反規則 2）；Python `undo_renames` 未限制路徑邊界；Flutter Release 建置暴露明文 HTTP 端點切換與 debug 簽署。
-2. **系統可靠性與併發缺陷**：Python `progress_events` 清理失敗時會永久死鎖；`PaddleEngine` 暫存日誌無限累積且非 JSON 輸出會造成協定失步；Flutter `ColdStartPage`／`BarcodeScannerPage`／`BarcodeLookupNotifier` 存在未捕獲例外凍結畫面、`clamp()` 負上限閃退與競態覆寫；React Workbench `parseDoc` 原型鍵查找會造成 `localStorage` 永久當機迴圈且全站缺少 `ErrorBoundary`。
-3. **跨環境測試相容性與依賴漏洞**：Workbench 前端測試在 Node.js 24 下因 `jsdom`/`undici` `AbortSignal` 不相容導致 **125 / 267 項測試失敗**，且未設定 `engines.node`；`npm audit` 檢出 **19 項已知漏洞**（含生產依賴 `react-router` High 1 項，以及 `vite`/`cross-spawn`/`tinypool` 等開發依賴 Critical 4 項）；Python 缺乏 lockfile 且 `ai/Dockerfile` 漏裝 OCR 依賴導致預設 `ParseLabel` 在容器內必定失效。
-4. **資料庫效能與程式碼維護債**：`ImportFDAFoods` 迴圈內存在無索引全表掃描（O(N×M)）；`itemRepo.Search` 因 `COUNT(*) OVER()` 在 `LIMIT` 前評估關聯子查詢；`LockedOcr(CachedOcr)` 裝飾器順序倒置阻斷快取命中併發；多個前端與 Python 模組超過 600–1,400 行。
+然而，在最新納入的模組四（食物辨識、非同步任務、SSE 推播、飲食紀錄 CRUD 與 Flutter APP 頁面）與容器部署層中，仍存在 **1 項 Critical** 與 **12 項 High** 級別的實作與營運風險，主要集中在：
+1. **可靠性與資源生命週期**：Flutter 對話框關閉動畫期間提前 `dispose()` `TextEditingController`（崩潰風險）；Go `job.Service` 優雅停機逾時與孤兒 `running` 任務；Flutter SSE 無讀取逾時、離頁未取消訂閱且缺少前景補齊；Python `PostgresPortionStore` 遇 SQL `NULL` 拋出 `InvalidOperation`。
+2. **安全性與部署加固**：Go `appapi` 認證採用 fail-open 白名單（漏列即公開）；Python gRPC/LiteLLM/PaddleOCR 直接外洩底層例外細節；Flutter Release 預設明文位址、debug 簽章與開放任意本機路徑讀檔；`api/Dockerfile` 與 `ai/Dockerfile` 以 `root` 執行且 `ai/Dockerfile` 缺少 `libzbar0`。
+3. **可維護性與效能債**：前端與後端出現多個 800–1,400+ 行的大型單檔（`food_recognition_page.dart`、`SweepMode.tsx`、`appapi/handler.go`）；產品搜尋為全表掃描加 NFKC Regex；Python 磁碟快取無容量上限、TTL 快取有 Stampede 與鎖內重建問題。
 
 ### 整體分數
-
-- **綜合評分：78.3 / 100（尚可偏良好）**
-- 評分依據：12 個稽核面向之等權平均（940 / 12），詳細分數與依據見 [第 5 節 Score Summary](#5-score-summary評分總表)。
+**78 / 100（尚可偏良好）**
 
 ### 主要優點
+- **核心業務邊界乾淨**：Go `internal/nutrition` 100% 純函式且 100% 測試覆蓋；Python 核心層（`domain`、`preprocess`、`label_parsing`、`recognition`、`analytics`）零 import `adapters` 或外部基礎設施套件。
+- **「數字由程式決定」與資料隔離落地**：`VlmDetectedItem` 白名單丟棄 LLM 營養數字、以 `Decimal` 確定性換算；Python DB 連線強制 `read_only = True` 且只查 `ai_*_v1` 視圖；所有 SQL 均參數化。
+- **認證與防濫用基礎紮實**：Go `internal/auth` 採用 OWASP Argon2id、常數時間比對、未知帳號假雜湊防列舉、並發雜湊槽位防 DoS、SHA-256 session 雜湊與 `HttpOnly`/`SameSite=Lax` Cookie。
+- **多層防禦意識高**：具備影像解壓炸彈三層防護、FDA ZIP 炸彈上限、工作台 DNS rebinding（`Host` 檢查）防護、Workbench 0 `any` / 0 `dangerouslySetInnerHTML`。
+- **高品質規範與版本控制**：441 筆提交遵守 Conventional Commits，`.env` 未進版控，CI 具備 Go `-race`、Postgres/RustFS 整合測試、Buf breaking check 與產碼漂移檢查。
 
-1. **極強的架構契約與規則護欄**：OpenAPI／Protobuf 規格先行，CI 內建 `buf breaking`、Redocly lint 與 `make gen` 防手改產生碼漂移；八條核心工程規則在程式碼與測試中均有具體落實。
-2. **純淨的核心領域層**：Go 的 `nutrition`（100% 測試覆蓋率）、`barcode`（97.7%）、`product`（92.6%）、`coldstart`（89.0%）與 Python 的 `domain`/`preprocess`/`label_parsing` 均嚴格維持依賴朝內，AST 掃描確認零反向依賴。
-3. **高水準的基礎安全設計**：Argon2id（64 MiB）＋ 定時防列舉（`dummyHash`）＋ SHA-256 Session Token ＋ HttpOnly Cookie ＋ DNS Rebinding Host 白名單 ＋ Cross-Site Origin/Sec-Fetch-Site 防護 ＋ 影像解碼炸彈（100 MP）標頭檢查。
-4. **高密度靜態分析與文件紀律**：`go vet`、`gofmt`、`ruff`、`mypy --strict`、`eslint`、`prettier`、`tsc --noEmit`、`flutter analyze`、`dart format`（`pub get` 後）與 `buf lint` 全部零錯誤通過；ADR 0001–0005 與兩輪 Code Review 紀錄清楚可追溯。
+### 主要問題（Top Risks）
+- **[Critical]** Flutter 對話框退場動畫期間提前 `dispose()` `TextEditingController`，易觸發執行期崩潰。
+- **[High]** Go `job.Service` 與 `cmd/server` 優雅停機設計易逾時，重啟後殘留永久 `running` 孤兒任務。
+- **[High]** Go `appapi` 認證採 fail-open 白名單（`!protectedOperations[operationID]`），新增路由漏列將無保護暴露。
+- **[High]** Flutter SSE 無 chunk 讀取逾時、離頁未 `cancel()` 訂閱、缺少回前景以 `GET /jobs/{id}` 補齊機制。
+- **[High]** Python gRPC / LiteLLM / PaddleOCR 將底層例外原文（可能含 API key URL、DB 資訊、stderr）傳回錯誤訊息；`PostgresPortionStore` 遇資料庫 `NULL` 直接崩潰。
+- **[High]** 容器與行動端發佈未加固：`ai/Dockerfile` 缺 `libzbar0` 且兩支 Dockerfile 皆以 `root` 執行；`migrate/migrate` 未鎖版本；Flutter Release 預設明文 `http://10.0.2.2:8080`、使用 debug 簽章且開放任意路徑讀檔。
 
-### 主要問題（摘要）
-
-- Go 認證全域鎖定 DoS（H-01）、Workbench JSON 32 MB 繞過（H-02）、冷啟動內部錯誤外洩（H-03）。
-- `dev.mjs` 洩漏寫入型 `DATABASE_URL` 至 Python（H-04）、Python `undo_renames` 跨目錄改名（H-05）。
-- Python `best_flow._judge` 多條碼誤判為正確（H-06）、`background.py` 死鎖（H-07）、`PaddleEngine` 日誌洩漏與協定失步（H-08）。
-- React Workbench `parseDoc` 原型查詢永久當機＋無 `ErrorBoundary`（H-09）、Node 24 測試全面失敗與 `npm audit` 19 項漏洞（H-10）。
-- Flutter `ColdStartPage`／`BarcodeLookupNotifier` 凍結與競態（H-11）、`BarcodeScannerPage` `clamp()` 閃退（H-12）、Release 明文 HTTP 與 debug 簽署（H-13）。
-
-### 是否適合持續開發與維護？
-
-**是（有條件適合）。** 本專案已具備非常好的架構骨架、契約治理與開發文化，完全適合繼續開發核心功能（模組四、模組五與 Flutter App）。但建議在擴張功能或對外試營運前，先執行 [第 8 節 Phase 1](#phase-1critical--high-問題優先修正) 修復上述 13 項 High 問題與依賴漏洞，以避免技術債與資安／穩定性風險隨功能增加而放大。
-
----
-
-## 2. Project Overview（專案概覽）
-
-### 實際使用技術棧（經原始碼與組態檔驗證）
-
-| 服務 / 模組 | 路徑 | 語言與執行環境 | 核心框架與關鍵依賴 | 實際成熟度 |
-| --- | --- | --- | --- | --- |
-| **Go 主伺服器** | `api/` | Go 1.26 (`go.mod`)，本機實測 Go 1.27.0 | `net/http` (`ServeMux`)、`oapi-codegen/runtime`、`pgx/v5`、`minio-go/v7`、`grpc`/`protobuf`、`x/crypto` (Argon2id)、`log/slog` | 高（認證、冷啟動、條碼、食藥署匯入、品項查詢、工作台 BFF 已實作；`diary`/`invoice`/`job`/`profile` 仍為空骨架） |
-| **Python AI 外掛服務** | `ai/` | Python >=3.11（實測 3.12.10） | `pydantic`、`numpy`、`opencv-python-headless`、`zxing-cpp`、`pyzbar`、`pytesseract`、`paddleocr`（獨立 `.venv-paddle` 子行程）、`grpcio`、`psycopg` | 高（模組一前處理、模組二標示讀取、模組三唯讀目錄、評測框架與工作台 RPC 已實作；`recognition`/`analytics` 為空骨架） |
-| **開發工作台前端** | `workbench/` | TypeScript 5.9、Node.js 22 (CI) | React 19.3、Vite 7.3.7、React Router 7.18.4、TanStack Query 5.104.2、Radix UI 1.8.1、Tailwind CSS 4.3.3、`openapi-fetch`、Vitest + MSW + Playwright | 高（單張檢視、多張掃描/批次、E1/自適應/找最佳流程、冷啟動審核、產品資料庫、架構圖編輯器、批次命名） |
-| **Flutter 行動端** | `app/` | Dart ^3.11（lock 為 >=3.13 / Flutter 3.50.3） | `flutter_riverpod` 3.3.2、`http` 1.7.0、`mobile_scanner` 7.5.1、`material_ui` 1.14.0（`any`） | 初期 MVP（條碼查詢與相機掃描已串接真實 API；冷啟動/飲食紀錄/總覽/個人設定為 UI 骨架＋假資料；僅含 Android 專案，尚無 iOS） |
-| **資料庫與物件儲存** | `db/`、`deploy/` | PostgreSQL 16 (`pgvector/pgvector:pg16`)、RustFS 1.0.0（S3 相容，取代 MinIO） | `golang-migrate`（4 組 up/down migration）、`ai_reader` 唯讀角色＋`ai_*` views | 穩定（`jobs`、`users`、`sessions`、`products`、`nutrition_facts`、`product_submissions`、`product_images`、`foods`、`food_aliases`） |
-| **研究實驗** | `research/` | Python（唯讀匯入 `dietai`） | E1 條碼消融、E2 營養標示 OCR、E3 發票 QR 腳本與設定檔（原始影像由 DVC 管理，不入 Git） | 良好（嚴格共用 `ai/` 套件，零邏輯複製） |
-| **API 契約與產生碼** | `openapi/`、`proto/` | OpenAPI 3.1.0、Protobuf 3 (`buf` 1.73.0) | `openapi.yaml` (APP)、`workbench.yaml` (工作台)、`preprocess.proto`、`label.proto`、`workbench.proto`、`health.proto` | 嚴謹（CI 強制檢查產生碼一致性） |
-
-### 專案結構總覽（Git 追蹤共 593 檔）
-
-- `ai/`（155 檔）：`src/dietai/{domain,preprocess,label_parsing,recognition,analytics,adapters,server,devtools,evaluation,synthetic,v1}` ＋ `tests/`
-- `workbench/`（146 檔）：`src/{api,components,hooks,lib,pages,test}`、`e2e/`、`scripts/`
-- `api/`（111 檔）：`cmd/{server,wbuser,fdaimport}`、`internal/{appapi,auth,barcode,coldstart,nutrition,pgstore,platform,product,webui,workbench,diary,invoice,job,profile}`、`gen/`
-- `research/`（69 檔）：`experiments/{e1_barcode,e2_label,e3_invoice_qr}/`
-- `app/`（54 檔）：`lib/{core,features/{scan,diary,insights,profile}}`、`test/`、`android/`
-- `docs/`（18 檔）、`db/`（9 檔）、`proto/`（6 檔）、`deploy/`（3 檔）、`.github/`（3 檔）、`openapi/`（2 檔）、`scripts/`（2 檔）、`testdata/`（2 檔）
+### 是否適合持續開發與維護
+**適合持續開發與維護**，專案架構骨架健全、測試與 Lint 文化良好；但在**正式對外上線／產品化前**，必須先完成 Phase 1（Critical / High）修正。
 
 ---
 
-## 3. Architecture Review（架構審查）
+## 2. Project Overview
 
-### 目前實際架構與資料流
+### 實際使用的技術棧
+| 層級 | 技術與版本（取自實際設定檔） |
+| --- | --- |
+| **行動端 APP (`app/`)** | Flutter / Dart（`pubspec.yaml` 要求 Dart SDK `^3.11.0`，`material_ui`、`flutter_riverpod`、`http`、`mobile_scanner`） |
+| **開發工作台前端 (`workbench/`)** | React 19、TypeScript（`strict: true`、`noUncheckedIndexedAccess: true`）、Vite、Tailwind CSS、TanStack Query、`openapi-fetch`、Vitest + MSW、Playwright |
+| **主後端 (`api/`)** | Go 1.26、`net/http` + `oapi-codegen` strict server、`pgx/v5`、`grpc-go`、`minio-go`、`golang.org/x/crypto/argon2`、`log/slog` |
+| **AI / 影像外掛服務 (`ai/`)** | Python 3.12、gRPC (`grpcio`/`protobuf`)、Pydantic v2、OpenCV、NumPy、`zxing-cpp`、`pyzbar`、Tesseract / PaddleOCR（獨立 `.venv-paddle` 子行程）、LiteLLM、`psycopg`（唯讀） |
+| **資料庫與儲存 (`db/`, `deploy/`)** | PostgreSQL 16（`pgvector/pgvector:pg16`）、`golang-migrate`（5 支 migration）、MinIO（物件儲存；CI 使用 RustFS） |
+| **跨服務契約 (`openapi/`, `proto/`)** | OpenAPI 3.1（`openapi/openapi.yaml`、`openapi/workbench.yaml`）、Protocol Buffers v3 + Buf |
+| **CI/CD (`.github/workflows/ci.yml`)** | GitHub Actions（路徑觸發 Go/Python/Flutter/Workbench/Proto/OpenAPI/Gen-drift 檢查） |
 
-本專案採用**契約驅動的 Monorepo 三服務架構**（ADR 0001、ADR 0003）：
-- **前端雙軌**：Flutter APP 透過 `/products/...`、`/healthz`（`openapi/openapi.yaml`）存取 Go；React 開發工作台透過 `/workbench/v1/*`（`openapi/workbench.yaml`，於編譯後由 Go `embed` 靜態提供）存取 Go，絕不直連 Python。
-- **Go 單一寫入中心**：負責所有 HTTP API、認證／Session、冷啟動流程、條碼正規化、食藥署匯入與資料庫寫入；所有影像處理與 OCR 一律經由 `internal/platform/aiclient` 以 gRPC 委派 Python。
-- **Python 計算與唯讀服務**：提供 `PreprocessService`、`LabelService`（正式）與 `WorkbenchService`（僅在 `WORKBENCH_DEV_TOOLS=1` 註冊）；對資料庫僅能以 `ai_reader` 群組角色讀取 `ai_food_items_v1`／`ai_food_aliases_v1` view。
-
-```mermaid
-flowchart LR
-    APP["Flutter APP (app/)"] -->|"REST (openapi.yaml)"| GO["Go 主伺服器 (api/)"]
-    WB["React 工作台 (workbench/)"] -->|"REST + SSE (workbench.yaml)"| GO
-    GO -->|"gRPC (Preprocess / Label / Workbench)"| AI["Python AI 服務 (ai/)"]
-    GO -->|"Read / Write (pgx)"| PG[("PostgreSQL 16 + pgvector")]
-    GO -->|"Put / Get 照片"| S3[("RustFS / MinIO S3")]
-    AI -->|"Read-Only (ai_reader -> ai_* views)"| PG
-    AI -->|"Subprocess stdio JSON"| PADDLE["PaddleOCR (.venv-paddle)"]
-    RES["研究腳本 (research/)"] -->|"Python import"| AI
+### 專案結構概覽
+```text
+diet-app/
+├── api/          Go 主伺服器（cmd/server, cmd/fdaimport, cmd/wbuser, internal/*, gen/）
+├── ai/           Python AI 外掛服務（src/dietai/{domain,preprocess,label_parsing,recognition,analytics,adapters,server,devtools,evaluation,synthetic,v1}, tests/）
+├── app/          Flutter 行動端 APP（lib/{core,features/{scan,diary,insights,profile}}, test/, android/）
+├── workbench/    React 開發工作台（src/{api,components,hooks,lib,pages}, scripts/dev.mjs）
+├── db/           PostgreSQL migrations（000001_init ~ 000005_diary）
+├── openapi/      REST API 規格（openapi.yaml 981 行、workbench.yaml 2,617 行）
+├── proto/        gRPC 規格（dietai/v1/*.proto）
+├── research/     E1~E4 實驗腳本與分析（呼叫 dietai 套件）
+├── deploy/       Docker Compose 與 PostgreSQL 唯讀帳號初始化腳本
+├── docs/         ADR、模組對照表、任務書、審查紀錄
+└── scripts/      Windows 開發環境安裝腳本（含 SHA-256 校驗）
 ```
 
-### 模組責任與依賴關係分析
+### 第三方服務與外部整合
+- **外部 VLM / LLM**：透過 Python `adapters/llm/litellm_client.py` 呼叫 LiteLLM（支援 Gemini / OpenAI / 自訂 OpenAI 相容端點），金鑰僅由 `ai/` 讀取。
+- **物件儲存**：Go `internal/platform/objstore` 透過 S3/MinIO 介面存取冷啟動影像。
+- **食藥署食品營養成分資料庫（8543）**：由 Go CLI `cmd/fdaimport` 匯入 PostgreSQL。
 
-- **Go 內部依賴方向（良好）**：`internal/nutrition`、`barcode`、`product`、`auth`、`coldstart` 均不依賴 `pgstore`、`net/http` 或 `grpc`；資料存取透過 Repository 介面反轉注入（DIP）。唯一例外是 `internal/workbench/preprocessor.go` 作為正式冷啟動流程的 gRPC 轉接器卻放在 `workbench` 套件中，造成 `cmd/server` 將正式流程綁定於工作台套件。
-- **Python 內部依賴方向（優秀）**：自動化 AST 掃描確認 `domain/`、`preprocess/`、`label_parsing/`、`recognition/`、`analytics/` 零匯入 `adapters/`、`server/`、`devtools/`、`grpc` 或 `psycopg`；`research/` 亦零直接匯入 OpenCV／OCR／解碼器套件。
-- **Flutter 內部依賴方向（待修正）**：Feature-first 目錄規劃清晰，但 `diary`/`insights`/`profile`/`coldstart` 的 `presentation/` 頁面直接 `import '../data/fake_*_repository.dart'`，且 `ProfilePage` 跨 feature 匯入 `scan_providers.dart`，尚未貫徹 DIP。
-- **循環依賴檢查**：經靜態檢視，Go（編譯器強制禁止）、Python、TypeScript 與 Dart 各服務內部均**未發現循環依賴**。
+---
+
+## 3. Architecture Review
+
+### 目前架構分析
+專案採用**多服務分層 + 六角形／依賴反轉（Hexagonal / Clean-inspired）架構**：
+- **通訊拓撲**：
+  - `Flutter APP` ──(REST / SSE, `/healthz`, `/auth/*`, `/products/*`, `/catalog/*`, `/recognition/*`, `/jobs/*`, `/diary/*`)──▶ `Go API`
+  - `React Workbench` ──(REST / SSE, `/workbench/v1/*`，生產由 Go `embed` 提供)──▶ `Go API`
+  - `Go API` ──(gRPC, `PreprocessService`, `LabelService`, `RecognitionService`, `WorkbenchService`)──▶ `Python AI`
+  - `Go API` ──(讀寫, `pgx`)──▶ `PostgreSQL` ◀──(唯讀 view `ai_*_v1`, `psycopg`)── `Python AI`
+  - `Go API` ──(讀寫)──▶ `MinIO`
+
+### 模組責任與依賴關係
+- **Go (`api/internal/`)**：領域服務（`auth`、`barcode`、`coldstart`、`diary`、`job`、`nutrition`、`product`、`recognition`）各定義窄介面，由 `pgstore` 與 `platform/*` 實作；`appapi` 與 `workbench` 作為 HTTP 轉接層；`cmd/server` 負責組裝依賴。無領域相依 `pgstore`，無循環依賴。
+- **Python (`ai/src/dietai/`)**：核心層（`domain`、`preprocess`、`label_parsing`、`recognition`、`analytics`）完全不依賴 `adapters`、`server`、`devtools`、`evaluation`、`v1`。**唯獨 `evaluation` 與 `devtools` 之間存在套件級循環依賴**（`evaluation/recognition.py:21` import `devtools.configs.config_from_override`，而 `devtools/` 有 11 支檔案 import `evaluation`）。
+- **Flutter (`app/lib/`)**：採 feature-first（`scan`、`diary`、`insights`、`profile`），每個 feature 下分 `data`/`domain`/`presentation`。但目前尚未接入 `lib/gen/` OpenAPI 產生碼，且出現 `domain` 反向依賴 `material_ui`、`data` 混入 UI Provider/Filter 狀態、以及跨 feature 直接 import `presentation` 的分層滲漏。
+- **Workbench (`workbench/src/`)**：嚴格只透過 `/workbench/v1` 與 Go 溝通，以 `openapi-fetch` 搭配產生型別；但多個 `/dev/*` 端點在規格中被宣告為 `FreeJson`，導致頁面層出現 13 處 `as Promise<unknown> as Promise<...>` 型別繞過。
 
 ### 架構優點
-
-1. **清晰的單一資料所有權**：Go 獨佔資料庫寫入權，並於 PostgreSQL 層以 `ai_reader` 角色強制隔離 Python 權限，從根本避免雙寫不一致。
-2. **無過度抽象**：不使用無謂的 DI 框架、ORM 或多餘的中介層；Go 使用精簡的介面＋手寫 `pgx`，Python 使用 frozen dataclass＋`Protocol`，React 使用 TanStack Query＋原生 SVG 圖表。
-3. **跨語言規格一致**：透過 `testdata/food_alias_normalize.json` 讓 Go 與 Python 共用相同的別名正規化測試案例，降低跨語言規則漂移風險。
+1. **單一寫入者與唯讀視圖邊界明確**：資料庫寫入權責集中於 Go，Python 僅能讀 `ai_*_v1` view，大幅降低跨語言資料一致性與權限擴散風險。
+2. **確定性營養計算隔離**：AI 只負責候選辨識與份量估計，數值計算由確定性程式與資料庫主檔完成，符合飲食醫療／健康記錄系統的正確性要求。
+3. **規格驅動與工具鏈驗證**：CI 驗證 OpenAPI/Proto 變更與產生碼一致，避免規格與後端漂移。
 
 ### 架構缺陷
-
-1. **開發工具與正式路徑的邊界偶有滲漏**：`dev.mjs` 可能將寫入權限 `DATABASE_URL` 傳給 Python（違反規則 2）；`api/internal/workbench/preprocessor.go` 將開發期錯誤格式化邏輯帶入正式冷啟動路徑；Python `server/__main__.py` 未阻止非 loopback 位址啟用 `WORKBENCH_DEV_TOOLS=1`。
-2. **`FreeJson` 契約黑洞**：工作台 API 中有 7 個檔案、14 處因規格採用 `FreeJson` 而以 `as unknown as` 雙重強制轉型，削弱了規格先行帶來的端到端型別安全。
-3. **跨環境執行期邊界未鎖定**：前端未鎖定 Node 版本（Node 24 測試大面積失敗），Python 缺 lockfile，Docker 映像與本機開發環境的 OCR 依賴嚴重脫節。
-
----
-
-## 4. Detailed Audit Results（12 面向詳細稽核結果）
-
-### 1. 專案結構與架構設計（Project Structure & Architecture）— **86 / 100（部分符合）**
-
-- **優點**：Monorepo 目錄依業務領域切分清晰；Go 與 Python 均落實依賴朝內原則，無循環依賴；規格（`openapi/`、`proto/`、`db/`）獨立於服務之外便於跨團隊審查。
-- **缺點與依據**：
-  - Flutter `presentation/` 直接匯入 `data/fake_*_repository.dart`（`coldstart_page.dart:4`、`diary_page.dart:4`、`insights_page.dart:4`、`profile_page.dart:6`），且 `ProfilePage` 跨模組匯入 `scan_providers.dart:5`。
-  - Go 正式冷啟動所需的 `Preprocessor` 位於 `api/internal/workbench/preprocessor.go`，混置於工作台套件中。
-  - 尚存在未實作之佔位目錄（Go `diary`/`invoice`/`job`/`profile`、Python `recognition`/`analytics`）與未註冊的 `proto/dietai/v1/health.proto`（`InfoService`）。
-  - 根目錄 `Makefile` 的 `make test` 與 `make lint` 未納入 `app/`，與 `CLAUDE.md`「全部測試／全部 lint」不一致。
-
-### 2. Clean Code 與程式碼品質 — **80 / 100（部分符合）**
-
-- **優點**：Go、Python、TypeScript、Dart 的靜態檢查與格式化均維持零警告（`go vet`、`gofmt`、`ruff`、`mypy --strict`、`eslint`、`prettier`、`tsc`、`flutter analyze`、`dart format`）；核心函式命名直觀，註解多解釋「為何如此設計（Why）」而非重複程式行為。
-- **缺點與依據**：
-  - **過長檔案與函式**：`ai/src/dietai/preprocess/config.py`（1,431 行）、`workbench/src/pages/multi/SweepMode.tsx`（1,130 行）、`ai/src/dietai/evaluation/barcode.py`（926 行）、`workbench/src/pages/arch/Inspector.tsx`（771 行）、`ResultStep.tsx`（745 行）、`E1Results.tsx`（712 行）、`app/lib/features/scan/presentation/scan_page.dart`（608 行）、`coldstart_page.dart`（584 行）；Python 有 13 支函式超過 80 行（最長 `preprocess_label` 133 行）。
-  - **重複程式碼（DRY）**：Python `_ms_since` 重複 4 次、`_by_level` 重複 3 次、`_natural_key` 重複 2 次；Go `decimalGreaterThan100`/`greaterThan100`、`deref`、`uuidPattern`（大小寫不一致）多處重複；Workbench `pct()` 重複 7 次、`LadderConfig` 欄位切分重複 3 次；Flutter 示範橫幅重複 3 次、8 項營養素定義重複 2 次。
-  - **死碼／未使用物件**：Flutter `ColdStartPage` 宣告並釋放 `_servingsPerPackageController` 與 `_netContentController`（`coldstart_page.dart:23-24,58-59,178-179`），卻未綁定任何輸入框，永遠送出空字串；Go `catalog_handler.go:51,74,88,105` 的 `h.catalog == nil` 分支在正式組裝下為不可達程式碼；Python `devtools/{label_eval,ladder_eval,quality_alarm}.py` 使用中文字典鍵再由 `sweep.py` 轉英文，偏離 `CLAUDE.md` 識別字規範。
-
-### 3. SOLID 與物件導向設計 — **83 / 100（部分符合）**
-
-- **SRP**：大多數 Go 領域與 Python 模組職責單一；但 `SweepMode.tsx`（1,130 行、13 個 `useState` 混雜三種掃描模式與 UI）、`ColdStartPage`（584 行同時處理表單狀態、驗證、預填邏輯與 UI）與 `preprocess/config.py` 違反 SRP。
-- **OCP**：Python 條碼階梯（`LadderConfig.rungs`）、設定 schema 自動產生表單（`param()` → `ParamForm`）與 Flutter `sealed class BarcodeLookupResult` 皆展現良好開放封閉設計。
-- **LSP**：`InMemoryCatalog` 與 `PostgresCatalog`、`MemoryItems` 與 `pgstore.itemRepo` 行為一致；惟 `TesseractEngine.__init__` 突變全域 `pytesseract.pytesseract.tesseract_cmd`，破壞實例獨立性。
-- **ISP**：Go 介面精簡（如 `barcode.ProductFinder` 單一方法、`auth.Store` 6 個方法），無肥胖介面。
-- **DIP**：Go 與 Python 核心層嚴格遵守 DIP；但 Flutter 頁面直接依賴具體 `Fake*Repository` 檔，且 Python `LockedOcr(CachedOcr(raw, cache))` 裝飾器組裝順序顛倒，破壞並發設計原意。
-
-### 4. 資料庫設計與資料管理 — **82 / 100（部分符合）**
-
-- **已符合項目**：
-  - 4 組 `golang-migrate`（`000001`–`000004`）均含完整 `.up.sql`/`.down.sql`，欄位命名採一致 `snake_case`，PK/FK、`CHECK` 約束與 partial unique index（`WHERE superseded_at IS NULL`）設計嚴謹。
-  - 採用不可變歷史版本（`nutrition_facts`、`foods` 以 `superseded_at` 取代覆寫），並由 `ai_food_items_v1`/`ai_food_aliases_v1` ＋ `ai_reader` 角色在資料庫層強制唯讀契約。
-  - 冷啟動與食藥署匯入在 Go 端具交易鎖定（`FOR UPDATE`、`FOR SHARE`、savepoint 衝突處理）與實測併發整合測試。
-- **部分符合 / 不符合項目**：
-  - **效能缺陷**：`pgstore/fda_import.go:162-168` 複製別名時未加 `COALESCE(product_id, food_id) = $2`，導致迴圈內對 `food_aliases` 做 O(N×M) 全表掃描；`pgstore/items.go:163-218` 在 `COUNT(*) OVER()` 視窗函式下對所有符合列執行兩次關聯子查詢後才 `LIMIT`，且 `ILIKE '%...%'` 與執行期 `regexp_replace` 無法利用 B-tree 索引。
-  - **併發缺口**：`pgstore/items.go:310-342` `DeleteAlias` 未在交易中對 `foods` 上 `FOR SHARE` 鎖，與 `ImportFDAFoods` 同時執行時會刪到舊版列而新版仍保留別名。
-  - **缺失 FK 索引**：`sessions(user_id)`、`food_aliases(food_id)`、`food_aliases(product_id)`、`product_submissions(product_id)`、`product_submissions(created_by)` 均無索引。
-  - **備份與復原（無法確認）**：程式碼與 `deploy/` 中無資料庫定期備份（`pg_dump`/WAL 歸檔）、S3 物件備份或還原演練腳本／文件，標記為**無法確認（線上運維階段尚未建立）**。
-  - **規則漂移**：`000003` 註解要求 view 變更開 `_v2`，`000004` 改以 `CREATE OR REPLACE VIEW` 於 `ai_food_items_v1` 尾端追加欄位（相容但與註解矛盾）。
-
-### 5. API 與前後端溝通 — **81 / 100（部分符合）**
-
-- **已符合項目**：REST 端點命名語意一致（`/products/by-barcode/{code}`、`/workbench/v1/...`）；HTTP Method 與 Status Code（200/201/400/401/403/404/409/412/413/422/428/429/500/501/503）語意準確；統一錯誤格式 `{"code","message","field"}`；gRPC 透過 `google.rpc.ErrorInfo` 傳遞 `reason`/`field`；CI 檢查 OpenAPI（Redocly）、Proto（`buf breaking`）與 `make gen` 一致性。
-- **部分符合 / 不符合項目**：
-  - `DATABASE_URL` 未設定時，`Logout`、`/coldstart/*` 與 `/catalog/*` 先呼叫 `currentUser(ctx)` 回傳 `401` 而非規格要求的 `503 DB_UNAVAILABLE`（`auth_handler.go:64`、`catalog_handler.go:48`、`coldstart_handler.go:48`）；`openapi/workbench.yaml` 的 `/auth/logout` 也漏列 `503`。
-  - `appapi` 5xx 錯誤未依 `api/CLAUDE.md` 附上 `request_id`（`appapi/handler.go:195-201`）；缺少 `/readyz` 就緒探針。
-  - `oapi-codegen` 不自動驗證 OpenAPI 的 `minimum`/`maximum`/`enum`，部分 Go handler 直接將未驗證參數轉發 Python 或靜默 clamp `limit`。
-  - Workbench 前端有 14 處 `FreeJson` 回應採 `as unknown as` 雙重強制轉型且無執行期驗證。
-  - Flutter `ColdStartPage` 表單驗證規則（允許 `serving_size=0`、無上界、無 GTIN 格式檢查、未要求雙基準與三張照）與 Go `coldstart/validate.go` 不一致；`parseProductJson` 允許空字串與非法 `content_unit`；`app/CLAUDE.md` 要求發票 QR 保留 raw bytes，與 `openapi/openapi.yaml` 目前 `string` 欄位待對齊。
-
-### 6. 錯誤處理與系統可靠性 — **71 / 100（部分符合）**
-
-- **已確認缺陷**：
-  - Python `devtools/background.py:42-56`：`discard()` 若拋出例外將跳過 `events.put`，造成消費者執行緒永久死鎖。
-  - Python `adapters/ocr/paddle.py:138`：`json.loads(line)` 失敗未呼叫 `_discard()`，導致子行程標準輸出永久錯位；`_log` 暫存檔無限成長且 `_tail()` 一次讀全檔入記憶體。
-  - Flutter `ColdStartPage`（`coldstart_page.dart:89-103,166-198`）兩處 `await` 無 `try/catch/finally`，例外發生時載入按鈕永久凍結。
-  - Flutter `BarcodeScannerPage`（`barcode_scanner_page.dart:95-99,82,89,112`）在窄視窗下 `clamp(0.0, 負值)` 必然拋出 `ArgumentError` 閃退；相機控制 `Future` 直接綁定 `VoidCallback` 造成未捕獲非同步例外。
-  - Flutter `BarcodeLookupNotifier`（`scan_providers.dart:28-46`）缺乏請求序號防護、`ref.mounted` 檢查與 `try/catch`，快速連續查詢或清除會產生競態覆寫與 Riverpod 3 disposal 錯誤。
-  - React Workbench `lib/arch/model.ts:581,585` 原型屬性查找使異常 JSON 寫入 `localStorage` 後陷入永久當機迴圈；全站缺少 React `ErrorBoundary` 與 Router `errorElement`；`flowPresets.loadStored()` 未驗證 `edits` 內容。
-  - Go `coldstart/service.go:170-232`：同檔併發上傳時，若一筆成功、另一筆進交易失敗，`defer deleteObject` 會誤刪資料庫已指向的正式 MinIO 影像，且 `deleteObject` 無 timeout。
-  - Go `httpmw/httpmw.go:56-84`：`Recover` 記錄 panic 時未印出 stack trace，且於回應已開始寫入（如 SSE）後仍呼叫 `WriteHeader(500)` 污染串流；`statusRecorder` 會覆蓋首次狀態碼。
-  - Python `adapters/ocr/cache.py:64`：快取 JSON 損毀未捕獲例外，導致該影像永久回傳 `INTERNAL`；`evaluation/best_flow.py:194-202` 寫入固定 `.csv.tmp` 且無鎖，併發更新真值會互蓋或於 Windows 噴錯。
-  - Go `workbench/stream.go:296-312`：SSE 中途錯誤未寫入錯誤日誌且未防範 `data` 內含換行字元。
-
-### 7. 安全性（Security）— **72 / 100（部分符合）**
-
-#### 已確認安全漏洞 / 高風險缺陷
-
-1. **Go 認證全域鎖定 DoS（已確認）**（`api/internal/auth/auth.go:99-116,198-218`）：未登入攻擊者以 4 個並行請求佔滿 `hashSlots` 後，快速送出 50,000 個不同合法格式假帳號並立即斷線（取消等待仍計入失敗），可在數秒內塞滿 `maxTrackedUsernames`，鎖死所有未在 map 內的合法組員長達 15 分鐘，且無 IP 層限流。
-2. **Go Workbench JSON 1 MB 上限可繞過至 32 MB（已確認）**（`api/internal/workbench/handler.go:142-178`）：`limitBody` 僅憑 `Content-Type: multipart/` 放寬上限至 32 MB，而 `oapi-codegen` 解碼 JSON 時不檢查 `Content-Type`，未登入者可對 `POST /workbench/v1/auth/login` 送出 `Content-Type: multipart/form-data` 搭配 32 MB JSON 本文繞過限制。
-3. **正式冷啟動路徑外洩內部錯誤原文並寫入 DB（已確認）**（`api/internal/workbench/preprocessor.go:58,70,81,93`）：將 gRPC/網路/Python 原始錯誤串接進 `out.Error`、存入 `product_submissions.preprocess` 並以 HTTP 200 回傳，完全繞過 `publicError()`，違反 `api/CLAUDE.md`。
-4. **`dev.mjs` 洩漏寫入權限 `DATABASE_URL` 至 Python（已確認）**（`workbench/scripts/dev.mjs:156,204`、`devEnv.mjs:33-46`）：父 Shell 若已設定寫入型 `DATABASE_URL` 而未設 `AI_DATABASE_URL`/`AI_DB_USER`，`{ ...process.env, ...p.env }` 會直接繼承寫入連線給 Python，違反規則 2。
-5. **Python `undo_renames` 任意路徑改名與開發模式無 loopback 防護（已確認）**（`ai/src/dietai/devtools/rename_log.py:55-68`、`server/__main__.py:144-149`）：竄改目標目錄內 `_rename_log.csv` 可在還原時搬移主機任意檔案（僅檢查非 `splits/test`，未檢查是否位於目標資料夾內）；且 `server/__main__.py` 未禁止 `AI_GRPC_LISTEN=0.0.0.0` 時開啟無驗證的 `WORKBENCH_DEV_TOOLS=1`。
-6. **Python `synthetic/variants.py` `item.split` 路徑穿越（已確認）**（`ai/src/dietai/synthetic/variants.py:224-232`）：manifest `split` 欄位未消毒，`../../` 可將輸出 PNG 寫出 `out_dir/splits/` 之外。
-7. **Flutter Release 暴露執行期 HTTP 端點切換與 debug 簽署（已確認）**（`app/lib/core/api/api_config.dart:5-26`、`profile_page.dart:132-182`、`android/app/build.gradle.kts:34-38`）：Release 建置仍允許使用者切換任意 `http://` 端點且預設值為明文 `http://10.0.2.2:8080`，Android debug manifest 全域開啟 `usesCleartextTraffic="true"`，Release buildType 使用 debug keystore。
-8. **第三方前端套件已知漏洞（已確認）**：`npm audit` 檢出 19 項漏洞（詳見第 12 面向）。
-
-#### 潛在風險與安全強化項目
-
-- **缺少 HTTP 安全標頭**：Go 所有端點（含直接回傳使用者上傳照片的 `GET .../images/{kind}` 與 `GetArtifact`）均未設定 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy` 與 `CSP`。
-- **容器與部署強化**：`api/Dockerfile` 與 `ai/Dockerfile` 皆以 `root` 執行；`deploy/init-ai-reader.sql:15` 的 `ALTER ROLE` 未重申 `NOSUPERUSER NOCREATEDB NOCREATEROLE`；`init-ai-reader.sh:21` 以命令列參數傳遞密碼（執行當下可見於行程表）；Go ↔ Python gRPC 目前固定使用 `insecure.NewCredentials()`（未提供跨主機部署時的 TLS 選項）。
-- **`crossSite` 忽略 Scheme 且無條件信任 `X-Forwarded-Host`**（`api/internal/workbench/crosssite.go:29-37`）。
-- **個人資料保護評估（部分無法確認）**：目前資料庫尚未建置正式飲食紀錄、使用者體重／健康目標與第三方個資表；組員帳號密碼雜湊（Argon2id）與 Session 雜湊（SHA-256）已符合基本安全要求，但正式上線前的傳輸加密（TLS/HSTS）、資料保留與刪除政策尚未定案（無法確認）。
-- **已驗證無異常項目**：零 SQL Injection（全參數化查詢＋`escapeLike`＋`%I`/`%L`）；零 XSS（React 零 `dangerouslySetInnerHTML`/`innerHTML`/`eval`）；零 Python 不安全反序列化（無 `pickle`/`yaml.load`/`shell=True`）；Git 歷史掃描零外洩 API 金鑰或私鑰。
-
-### 8. 測試與品質保證（Testing & QA）— **76 / 100（部分符合）**
-
-#### 實際執行測試與靜態分析結果（本次稽核實測）
-
-| 服務 | 實測指令 | 實測結果 | 實測覆蓋率 / 說明 |
-| --- | --- | --- | --- |
-| **Go (`api/`)** | `go vet ./...` / `gofmt -l .` | **PASS**（exit 0） | 0 錯誤，全部檔案已格式化 |
-| **Go (`api/`)** | `go test -cover ./...` | **PASS**（exit 0） | 核心領域實測：`nutrition` **100.0%**、`barcode` **97.7%**、`appapi` **93.2%**、`httpmw` **93.1%**、`product` **92.6%**、`coldstart` **89.0%**、`auth` **86.8%**、`workbench` **85.8%**、`fda` **84.3%**、`aiclient` **78.3%**、`cmd/fdaimport` **77.0%**、`webui` **71.4%**、`cmd/server` **3.9%**、`cmd/wbuser` **0.0%**（無測試）；`pgstore` 與 `objstore` 在本機無 `TEST_DATABASE_URL`/`TEST_MINIO_ENDPOINT` 下略過（0.0%，CI 有起 Postgres＋RustFS 執行） |
-| **Python (`ai/` + `research/`)** | `ruff check` / `ruff format --check` / `mypy` | **PASS**（exit 0） | 156 檔格式無誤、`mypy --strict` 92 檔零錯誤 |
-| **Python (`ai/`)** | `pytest -m "not slow" -q` | **PASS**（exit 0） | 實測共收集 638 支測試函式（含 9 支 `slow`、1 支 `postgres` 整合測試於無 DB 時 skip；因環境未安裝 `pytest-cov`，**Python 覆蓋率：無法確認**） |
-| **Workbench (`workbench/`)** | `npm run lint` / `npm run typecheck` | **PASS**（exit 0） | ESLint、Prettier、TypeScript 全數通過 |
-| **Workbench (`workbench/`)** | `npm test`（本機 Node `v24.20.0`） | **FAIL**（exit 1） | **11/20 測試檔失敗、125/267 測試失敗、123 項 Unhandled Rejection**（根因：Node 24 `undici` 與 `jsdom@26.1.0` `AbortSignal` 跨 realm 不相容）；另 `components.test.tsx` 產生 10+ 則 React `act(...)` 警告；未設定覆蓋率報告（**Workbench 覆蓋率：無法確認**） |
-| **Flutter (`app/`)** | `flutter analyze` / `dart format` / `flutter test` | **PASS**（exit 0） | `flutter analyze` 0 問題；`pub get` 後 `dart format` 28 檔 0 變更；**19/19 測試全數通過**（未跑 `--coverage` 以免產生未追蹤檔，**Flutter 覆蓋率：無法確認**） |
-| **Proto (`proto/`)** | `buf lint proto` | **PASS**（exit 0） | 0 錯誤 |
-
-- **主要 QA 缺口**：
-  - 本機 Node 24 下工作台測試完全無法執行，且 `package.json` 缺少 `engines.node`。
-  - 缺少各服務的最低覆蓋率門檻與自動化覆蓋率報表（Python 未裝 `pytest-cov`，Workbench 未設定 `v8` coverage）。
-  - `workbench/CLAUDE.md` 規定每頁須有 Playwright E2E 冒煙測試，但 `/m3/catalog` 與 `/m1/results/adaptive` 均缺 E2E 測試；本機亦未實際執行 `test:e2e`（需同時啟動真實後端服務，**E2E 實測結果：無法確認**）。
-  - Go `cmd/wbuser` 無單元測試；Migration `000001` 與 `000002` 的 `.down.sql` 未納入測試；Flutter `BarcodeScannerPage`、`BarcodeLookupNotifier` 與 `ApiClient` 錯誤邊界皆缺測試。
-
-### 9. Git 與版本控制 — **78 / 100（部分符合）**
-
-- **已符合項目**：共 426 次提交，全面遵循 Conventional Commits（含繁體中文說明與 scope）；`.gitignore` 涵蓋 `.env`、`*.pem`、`.venv`、`research/data/`、合成資料與快取；經 `git log --all` 與 `git grep` 掃描，歷史紀錄中**未發現 `.env`、私鑰或硬編碼 API 金鑰外洩**。
-- **不符合 / 改善項目**：
-  - **意外提交測試產物**：`ai/_photos_a.png/clean_0.png`（27,179 bytes）於 commit `1df46d10` 意外納入 Git 追蹤，專案中無任何引用。
-  - **本機分支囤積**：共 49 個本機分支，其中 **47 個已合併進 `main` 卻未清理**，另有 1 個未合併舊分支 `docs/m2-task-draft`。
-  - **`.github/CODEOWNERS` 未啟用**：仍使用 `@member-a`～`@member-d` 佔位帳號，無法真正觸發跨服務審查指派。
-
-### 10. 效能與資源管理 — **75 / 100（部分符合）**
-
-*(註：本次 Phase 1 未進行線上負載壓測，下列均標註為「靜態分析確認之結構性瓶頸／風險」，實際延遲與吞吐數據屬「無法確認」。)*
-
-- **已於程式碼確認之結構性效能／資源問題（靜態分析）**：
-  1. **快取併發阻塞**：`ai/src/dietai/server/__main__.py:97` 將 `LockedOcr` 包在 `CachedOcr` 之外，導致已快取影像仍須排隊等待正在執行的 30 秒 PaddleOCR 推論，直接抵銷 `OCR_EXECUTOR(max_workers=2)` 的設計目的。
-  2. **DB 查詢效能瓶頸**：`ImportFDAFoods` 迴圈對 `food_aliases` 執行無索引全表掃描（O(N×M)）；`itemRepo.Search` 在 `LIMIT` 前計算所有符合列的兩次關聯子查詢且 `ILIKE '%...%'` 無 trigram 索引。
-  3. **DB 連線池與逾時缺口**：Python `PostgresCatalog` 每次查詢皆新建 `psycopg.connect(dsn)`，無連線池、無 `connect_timeout` 與 `statement_timeout`；Go `pgxpool.New` 未顯式設定連線池上限與閒置生命週期；`pgstore/auth.go:53-57` 每次登入都觸發 `DELETE FROM sessions WHERE expires_at <= now()`。
-  4. **記憶體與磁碟無上限風險**：`PaddleEngine._log` 暫存檔永不截斷且 `_tail()` 整檔讀入記憶體；`FileCache` 無容量上限或 LRU 淘汰；`objstore.MinIO.Get`（`io.ReadAll`）與 `fda.parseZipFile` 無位元組讀取上限；`LadderConfig.locate_gap`/`FoodConfig`/`synthetic/scenes.py` 缺少上界檢查；`rpc.stream` 使用無界 `asyncio.Queue` 與無上限執行緒；`TestSplitHashes.check()` 每次上傳持鎖全量 `os.walk`。
-  5. **前端冗餘請求與重繪**：`AppShell.tsx:127` 每 15 秒重複拉取完整 `config-schemas` 作為健康檢查；`ArchEditorPage.tsx:442` 隱藏的 `<StaticDiagram>` 在每次拖曳影格都會重新運算 `layoutEdges()`；`ResultsPage` 內隱藏的 `KeepAlive` 分頁未以 `active` 節流查詢；`BestFlow` `useUploads()` 的 `Map` 永不清理解除項目；`useStream` 未清除 `setTimeout`；Flutter `IndexedStack` 會於啟動時一次建構四個分頁（日後接真實 API 時將同時觸發 4 個請求）。
-
-### 11. 文件與開發規範 — **88 / 100（部分符合）**
-
-- **優點**：文件品質為本專案一大亮點。根目錄 `CLAUDE.md`、6 份子服務 `CLAUDE.md`、`ONBOARDING.md`、`docs/README.md`、`docs/module-map.md`、`docs/adr/0001`–`0005`、任務書與兩輪 Code Review 紀錄均極為詳盡且高度貼近實際實作；`.env.example` 與 PR Template 完整。
-- **缺點與文件漂移**：
-  - `api/CLAUDE.md:25` 與 `Makefile:95` 仍提及 `sqlc`，實際程式碼完全採手寫 `pgx`。
-  - `db/migrations/000003` 註解「欄位變更就開新版 `_v2`」與 `000004` 就地 `CREATE OR REPLACE VIEW` 不一致。
-  - 缺少正式環境部署架構、HTTPS／反向代理組態、備份還原與監控告警（Observability）操作文件（ADR 0003 已註記待補，目前仍缺）。
-  - `app/README.md` 仍為 `flutter create` 預設範本；`workbench/src/pages/HomePage.tsx:77` 仍寫死 `"模組一"`。
-  - `ONBOARDING.md` 與 `README.md` 提到 `make test`/`make lint` 為全部測試與檢查，未說明目前未涵蓋 `app/`。
-
-### 12. 套件與依賴管理 — **68 / 100（部分符合）**
-
-- **Go (`api/go.mod`) — 優良**：僅 9 個直接依賴，全數實際使用，零重複／冗餘，具備 `go.sum` 完整鎖定；唯一瑕疵是模組名稱仍為佔位符 `github.com/your-org/diet-app/api`（`go.mod:1`），且本機未安裝 `govulncheck`（Go CVE 掃描結果：**無法確認**）。
-- **Workbench (`workbench/package.json` & `package-lock.json`) — 不足**：
-  - 優點：所有版本號採精確鎖定（無 `^`/`~`），零未使用執行期套件。
-  - **嚴重缺口**：`npm audit` 實測檢出 **19 項已知漏洞（4 Critical、4 High、11 Moderate）**：
-    - 生產依賴（`npm audit --omit=dev`）：`react-router@7.18.4` — **High**（GHSA-2rq8-3rm6-2w8f、GHSA-qhgm-jj2j-75wj，需升至 `7.18.8`）。
-    - 開發依賴：**Critical** 包含 `vite@7.3.7`（GHSA-p4f5-76q4-ffq7，需升至 `7.3.8`）、`cross-spawn` 7.0.0–7.1.0（Windows 命令注入）、`tinypool` <=2.1.1（`vitest@3.2.7` 相依）；**High** 包含 `parse5`（`jsdom` 相依）、`ws`；**Moderate** 包含 `@vitest/mocker`、`minimatch`、`semver`。
-  - 缺少 `"engines": { "node": "22.x" }` 導致 Node 24 環境測試全毀。
-- **Python (`ai/pyproject.toml`) — 不足**：
-  - **無 lockfile**（無 `uv.lock`/`poetry.lock`/`requirements.lock`），`numpy`/`pydantic`/`litellm`/`pandas`/`scipy`/`pulp`/`grpcio`/`protobuf`/`pgvector`/`minio` 均未鎖死精確版本。
-  - `ai/Dockerfile:8` 僅安裝 `.[vision,llm,analytics,server]`，缺少 `ocr`（`pytesseract`）、`tesseract-ocr`、`libzbar0` 與 `.venv-paddle`，容器內預設 `ParseLabel` 必失敗。
-  - 本機環境未安裝 `pip-audit`（Python CVE 掃描結果：**無法確認**）。
-- **Flutter (`app/pubspec.yaml` & `pubspec.lock`) — 不足**：
-  - `pubspec.yaml:40` 使用 `material_ui: any`（未鎖版本範圍）。
-  - `pubspec.yaml:22` `sdk: ^3.11.0` 與 `pubspec.lock:606-607`（`dart: >=3.13.0`、`flutter: >=3.47.0`）不一致，且 CI 未鎖定 Flutter 版本。
-  - `cupertino_icons: ^1.0.8` 未於任何程式使用。
-- **容器映像 (`deploy/docker-compose.yml`)**：`migrate/migrate` 未鎖版本 tag（隱含 `:latest`）。
+1. **背景任務生命週期與停機協定未閉合**：`job.Service` 的 goroutine 使用 `context.Background()` 且無停機取消／啟動回收機制。
+2. **Python `evaluation` ↔ `devtools` 循環依賴**：破壞單向分層。
+3. **Flutter `gen/` 產碼管線尚未接通**：手寫 Repository 與 OpenAPI 契約的同步僅靠人工維護，且各 Repository 嚴格度不一。
+4. **部分模組仍為骨架或未實作**：Go `internal/invoice`、`internal/profile`、Python `analytics/` 僅為佔位套件；Flutter `ColdStartPage`/`InsightsPage`/`ProfilePage` 仍接 Fake Repository。
 
 ---
 
-## 5. Score Summary（評分總表）
+## 4. Detailed Audit Results（12 面向逐項稽核）
 
-| # | 稽核面向 | 分數 (0–100) | 符合狀態 | 核心評分依據 |
+> 狀態定義：`已符合` / `部分符合` / `不符合` / `無法確認` / `不適用`。
+
+### 4.1 專案結構與架構設計 — **84 / 100（部分符合）**
+- **依據與優點**：
+  - Monorepo 服務邊界清楚；Go `internal/nutrition/nutrition.go:1-84` 僅 import `errors` 與 `math`；Python 核心 5 個套件經 AST 全量掃描確認 0 筆違規 import `adapters`/`server`/`v1`。
+  - 模組依業務領域命名，並有 `docs/module-map.md` 對照表與 `docs/adr/` 架構決策紀錄。
+- **不足處**：
+  - Python `ai/src/dietai/evaluation/recognition.py:21` import `dietai.devtools.configs`，與 `devtools/` 形成循環依賴（**M-01**）。
+  - Flutter `app/lib/features/scan/domain/food_recognition.dart:3,166-167` 在 Domain 層 import `material_ui`；`rawJson` 滲漏至 Domain/UI；`data/` 層混放 `DiaryDateFilter` 與 Riverpod Providers 導致跨 feature 耦合（**M-02**）。
+  - `app/lib/gen/` 尚未建立（`Makefile:95` 仍為 `TODO`）。
+
+### 4.2 Clean Code 與程式碼品質 — **74 / 100（部分符合）**
+- **實測靜態分析證據**：
+  - Go：`gofmt -l .` 無輸出、`go vet ./...` 0 錯誤。
+  - Python：`ruff check . ../research` 全部通過、`ruff format --check` 182 檔全數合規、`mypy` 108 檔 0 錯誤。
+  - Workbench：`eslint . && prettier --check .` 與 `tsc -b --noEmit` 全數通過；原始碼中 0 個 `any`、0 個 `@ts-ignore`、僅 1 處 `eslint-disable`（`EditorCanvas.tsx:164`）。
+  - Proto：`buf lint proto` 0 錯誤。
+  - Flutter：`flutter analyze` 因本機 Dart SDK 3.10.3 不符 `pubspec.yaml` 的 `^3.11.0`，標記為**無法確認**。
+- **不足處**：
+  - **大型檔案／巨型元件**：`ai/src/dietai/preprocess/config.py`（1,440 行）、`app/lib/features/scan/presentation/food_recognition_page.dart`（1,322 行，含 148 行 inline JPEG array 與 490 行 State）、`workbench/src/pages/multi/SweepMode.tsx`（1,130 行）、`api/internal/appapi/handler.go`（892 行）、`app/lib/features/scan/presentation/scan_page.dart`（787 行）、`workbench/src/pages/arch/Inspector.tsx`（771 行）、`ai/src/dietai/evaluation/recognition.py:304-469`（166 行函式）、`api/internal/pgstore/fda_import.go:23-196`（174 行函式）。
+  - **重複程式碼**：Flutter 正數克數驗證重複 3 處、JSON helper 重複 3 處、401 判斷重複 7 處；Go `CreateItemInput` 轉換與 `meal_entry_items` 插入迴圈各重複 2 處；Workbench `pct` helper 重複 6 處、`RunList` 型別重複 3 處；`research/experiments/e1_barcode/` `_write_csv` 重複 3 處。
+  - **死碼與規範違規**：`app/lib/features/diary/data/fake_diary_repository.dart`（108 行）全專案未用；`AuthRepository.me()` 未用；`app/test/module4_recognition_diary_test.dart` 與 3 處 UI 文案暴露「模組四／五」內部編號（違反根目錄 `CLAUDE.md`）；`api/internal/coldstart/validate.go:169-174` 走訪 map 導致驗證錯誤欄位具非決定性；`research/experiments/e4_recognition/make_synthetic.py:13-14` 直接以 `cv2`/`numpy` 畫圖違反 `research/CLAUDE.md`。
+
+### 4.3 SOLID 與物件導向設計 — **81 / 100（部分符合）**
+- **依據與優點**：
+  - **DIP / ISP 表現優異**：Go 跨領域均以窄介面解耦（`barcode.ProductFinder`、`diary.ItemLookup`、`recognition.JobSubmitter`、`coldstart.Preprocessor`）；Python 以 `typing.Protocol` 抽象 `Decoder`、`FoodCatalog`、`VlmClient`、`OcrEngine`；`domain`/`preprocess`/`label_parsing`/`recognition` 全部 dataclass 均為 `frozen=True`。
+  - 未見為套用設計模式而過度抽象（Over-engineering）。
+- **不足處**：
+  - **SRP 違反**：`api/internal/appapi/handler.go` 單檔混合路由、Auth middleware、12 個 handler、6 個 DTO mapper、SSE 與 body limiter；`food_recognition_page.dart` 單檔承載 10 個類別／函式與照片選取／輪詢／SSE／編輯／目錄搜尋；`SweepMode.tsx` 混合三種完全不同的掃描目標。
+  - **耦合問題**：Flutter `FoodPhotoPicker`（Domain 介面）綁死 `BuildContext`，`DiaryPage` 與 `ProfilePage` 跨 feature import 其他頁面的 presentation/data。
+
+### 4.4 資料庫設計與資料管理 — **80 / 100（部分符合）**
+- **依據與優點**：
+  - 5 支向前遞增的 SQL migration（`000001_init` 至 `000005_diary`），具明確 PK/FK、檢查約束、雙外鍵隔離（`product_id`/`food_id`）與 `ai_reader` 唯讀角色及 `ai_*_v1` 視圖。
+  - `pgstore/product.go`、`items.go`、`diary.go` 均以 `::text` 保留 `NUMERIC(10,2)` 精確十進位字串；`coldstart` 使用 `If-Match` 樂觀鎖 + `FOR UPDATE` + Savepoint。
+  - 所有 SQL 皆使用 `$1..$N` 或 `%s` 參數化查詢，`LIKE` 萬用字元有 `escapeLike` 跳脫。
+- **不足處**：
+  - **缺少索引**：`food_aliases(food_id)`（`ai_food_aliases_v1` 執行 `LEFT JOIN`）、`product_submissions(product_id)`、`product_submissions(created_by)` 均無索引（**M-05**）。
+  - **搜尋效能瓶頸**：`pgstore/items.go:150-225` 對 `ai_food_items_v1` 執行 `ILIKE '%...%'` + 即時 `regexp_replace(lower(normalize(..., NFKC)))` + 兩次 correlated subqueries，無 `pg_trgm` GIN 索引（**M-03**）。
+  - **交易與時間戳一致性**：`diary.Service.UpdateEntry` 分兩次交易做讀改寫（存在 Lost-Update 視窗），且刪除重建 `meal_entry_items` 會重置 `created_at`，影響 `ai_portion_observations_v1`（**M-04**）。
+  - **精度與讀取快照不一致**：`pgstore/coldstart.go:64-70,144-195` 將 `NUMERIC` 轉 `::float8` 且多表讀取未包 `RepeatableRead` 唯讀交易（**M-07**）。
+  - **Migration 細節**：`000004_food_catalog_fields.up.sql` 原地擴充 `ai_food_items_v1` 欄位（與 `000003` 註解「欄位變更就開新版 `_v2`」略有出入）；`000002_coldstart.down.sql` 缺 `IF EXISTS`。
+  - **資料備份與復原機制**：專案中無 PostgreSQL 備份／PITR／RPO-RTO 設定與文件，標記為**無法確認**。
+
+### 4.5 API 與前後端溝通 — **79 / 100（部分符合）**
+- **依據與優點**：
+  - OpenAPI 3.1 規格完整（`openapi/openapi.yaml`、`openapi/workbench.yaml`），Go 採 `oapi-codegen` strict server，Workbench 採 `openapi-fetch`，統一輸出 `{"code","message","field"}` 錯誤格式，CI 自動檢查規格與產生碼同步。
+- **不足處**：
+  - **影像大小上限不匹配（High）**：`recognition.MaxImageBytes = 12 MiB` 經 Base64 編碼即達 16 MiB，加上 JSON 包裝必定超過 `appapi.MaxRecognitionBodyBytes = 16 MiB`，合法 11.99–12 MiB 圖片會被 `413` 拒絕（**H-02**）。
+  - **Flutter 未接 `gen/` 產碼**：手寫 Repository 對 `required` 欄位寬鬆程度不一致（`HttpProductRepository` 嚴格檢查，其餘三個靜默補空字串／`DateTime.now()`／`queued`）（**M-09**）。
+  - **Workbench 13 處 `FreeJson` 雙重強制轉型**：使 `tsc` 無法偵測後端 `/dev/*` 欄位改名（**M-10**）。
+  - **細部不一致**：`workbench/errors.go:176` 回 `"UNAUTHORIZED"`，而 `appapi/handler.go:852` 回 `"UNAUTHENTICATED"`；`openapi.yaml` 無 `/v1/` 前綴而 `workbench.yaml` 有 `/workbench/v1/`；`RecognizeFoodRequest.image_base64` 描述僅寫 JPEG 但實作支援 JPEG/PNG；`POST /diary/entries` 的 `note`/`display_name` 缺長度上限；`POST /invoices/parse` 仍為 `501` 佔位。
+
+### 4.6 錯誤處理與系統可靠性 — **68 / 100（部分符合）**
+- **依據與優點**：
+  - Go `aiclient` 具結構化錯誤映射（`ErrorInfo.reason`）；Workbench 具備 Route `ErrorBoundary`、`useStream` 防過期競態與 `localStorage` 全數 `try/catch`；PaddleOCR 子行程具啟動與單次逾時並會 `kill()` + `wait()` 回收。
+- **不足處**：
+  - **[Critical]** Flutter `scan_page.dart:314-315,427-428` 與 `food_recognition_page.dart:180,265` 在 `showDialog` 返回後於 `finally` 立即 `dispose()` `TextEditingController`，對話框退場動畫期間仍被 `TextField` 使用，導致執行期崩潰（**C-01**）。
+  - **[High]** Go `job.Service` 的 `Shutdown(ctx)` 不取消進行中的 `bgCtx`（上限 120s），`cmd/server/main.go:111-121` 又共用單一 10s `shutdownCtx` 且先關 HTTP server 再關 job service，重啟時易逾時並留下永久 `running` 孤兒任務（**H-01**）。
+  - **[High]** Flutter SSE（`api_client.dart:191-247`、`food_recognition_page.dart:425-456`）無 per-chunk 讀取逾時、離頁未 `cancel()` 訂閱、且未監聽 `AppLifecycleState.resumed` 補齊 `GET /jobs/{id}`（直接違反 `app/CLAUDE.md`）（**H-04**）。
+  - **[High]** Flutter `401 Unauthorized` 處理遺漏於 `diaryEntriesProvider` 與 `_CatalogSearchDialog`，登入過期時畫面卡在原始例外錯誤（**H-06**）。
+  - **[High]** Python `PostgresPortionStore.observations()`（`adapters/db/calibration.py:50-57`）遇資料庫 `NULL` 執行 `Decimal("None")` 直接拋出 `InvalidOperation` 崩潰，且非 `Decimal` 數值繞過 `clean_decimal` NaN/Inf 檢查（**H-08**）。
+  - **[Medium]** Python `OCR_EXECUTOR` 從未 `shutdown()` 且 `ocr.close()` 繞過 `LockedOcr` 的鎖（**M-12**）；Go `httpmw.Recover` 500 回應遺漏 `request_id`（**M-08**）；Go `aiclient` stream interceptor 未包裝 `RecvMsg`/`SendMsg` 錯誤（**M-09**）；Flutter 輪詢遇單次暫時性網路錯誤即中止無重試（**M-14**）；Flutter 多處非同步競態（`_CatalogSearchDialog._search`、`AuthNotifier`、`initState` 同步 `setState`）（**M-13**）。
+
+### 4.7 安全性（Security）— **75 / 100（部分符合）**
+> 以下嚴格區分「已確認設計／實作缺陷」與「潛在風險」。
+- **依據與優點**：
+  - 密碼雜湊（Argon2id OWASP 參數 + `ConstantTimeCompare` + dummy-hash 防帳號列舉 + `maxConcurrentHashes=4` 防 DoS）、Session Token（32B `crypto/rand` + SHA-256 儲存）、SQL 參數化、IDOR 使用者隔離、影像／ZIP 炸彈防護、DNS rebinding 防護、LLM JSON 白名單丟棄數字、金鑰嚴格只存於 Python、Docker 預設僅綁 `127.0.0.1`、Android Release 預設禁止明文 HTTP。
+- **已確認缺陷與潛在風險**：
+  - **[High｜已確認設計缺陷]** Go `appapi/handler.go:84-95,138-161` 認證採 **fail-open** 白名單（`if !protectedOperations[operationID]`），未來新增端點若漏列即暴露未認證存取（**H-03**）。
+  - **[High｜潛在資訊洩漏]** Python `litellm_client.py:93-95`、`server/rpc.py:91-99`、`paddle.py:151-159` 將底層例外原文（含潛在 API URL `?key=...`、DB 連線細節、800 字元 stderr）寫入 gRPC 錯誤細節（**H-07**；註：Go `recognition/service.go:134-152` 已遮蔽外部使用者訊息，但開發工作台與內部日誌仍會暴露）。
+  - **[High｜已確認發佈安全缺陷]** Flutter Release 預設 `API_BASE_URL` 為明文 `http://10.0.2.2:8080`、Android `release` 使用 `debug` 簽章與佔位 `applicationId`（`build.gradle.kts:23,38`）、且正式版照片選取器仍開放任意本機路徑 `File(rawPath).readAsBytes()`（`food_recognition_page.dart:179-267`）（**H-05**, **H-09**）。
+  - **[High｜已確認容器權限缺陷]** `api/Dockerfile:8`（未用 `:nonroot`）與 `ai/Dockerfile:1-11`（無 `USER`）皆以 `root` 執行容器（**H-10**, **H-11**）。
+  - **[Medium｜潛在風險]** Go `workbench/crosssite.go:27-38` 未驗證 `Origin` scheme 且無條件信任 `X-Forwarded-Host`（**M-06**）；`httpmw.SecurityHeaders` 缺 CSP/HSTS（**M-08**）；`aiclient` 硬編碼不加密 gRPC（**M-09**）；Python `rag.py:32-37` 提示詞清理未跳脫 `<`/`>`（可能破壞 `<user_hint>` 邊界，但受規則 1 限制無法篡改營養素數值）（**M-15**）；`devtools/images.py:151-161` `list_images` 未對 `resolve()` 檢查測試集 symlink、`rename_by_truth.py:199` `undo()` 未帶 `allowed_root`（**M-16**）。
+  - **無法確認**：第三方套件即時 CVE 狀態（無外網查詢 `govulncheck`/`pip-audit`/`npm audit`）；iOS ATS（`app/ios/` 尚未建立）；生產反向代理 TLS 與標頭清洗設定。
+
+### 4.8 測試與品質保證（Testing & QA）— **76 / 100（部分符合）**
+- **實際執行證據（本次稽核實測）**：
+  - **Go (`go test -cover ./...`)**：
+    - 覆蓋率實測：`internal/nutrition` **100.0%**、`internal/barcode` **97.7%**、`internal/platform/httpmw` **93.0%**、`internal/product` **92.4%**、`internal/coldstart` **88.6%**、`internal/auth` **85.3%**、`internal/workbench` **85.2%**、`internal/recognition` **82.9%**、`internal/diary` **82.6%**、`internal/product/fda` **82.5%**、`internal/job` **80.8%**、`internal/platform/aiclient` **76.7%**、`cmd/fdaimport` **73.6%**、`internal/appapi` **73.1%**、`internal/webui` **71.4%**、`cmd/server` **5.3%**。
+    - 未覆蓋／本機跳過：`internal/pgstore` **0.0%**（需 Postgres）、`internal/platform/objstore` **0.0%**（需 MinIO）、`cmd/wbuser` **0.0%**、`internal/platform/requestid` **0.0%**、`internal/invoice`/`profile`/`platform` 無測試檔。
+    - **穩定性觀察**：高併發負載下 `TestSubmitFoodExecutesAndMapsErrors` 於 `Shutdown jobs2` 觸發 3s 逾時失敗；單獨重跑 `go test -v -count=1 ./internal/recognition` 則於 `0.49s` 通過，顯示該測試在負載下對 3s timeout 敏感。
+  - **Python (`pytest -m "not slow"`)**：
+    - 在到達 `tests/server/test_catalog_service.py` 之前，約 88%（~1,170+ 個）單元測試全數通過（3 skipped）；但執行至 `tests/server/conftest.py:47` 啟動本機 `grpc.aio` server 時，因受限 Windows 沙盒環境發生 `Windows fatal exception: code 0xc0000008`（無效 handle）。因此 `ai/tests/server/` 執行結果與 Python 覆蓋率標記為**無法確認（環境限制）**。
+  - **Workbench (`vitest run`)**：
+    - 全量併行執行（20 檔 268 測試）時，在與 Go/Python 同時競爭 CPU 下有 21 個測試觸發 5000ms timeout（247 passed）；單獨重跑失敗代表檔案 `stage3.test.tsx` 與 `tools.test.tsx`（共 27 測試）全數通過（27/27），但單筆測試耗時達 2.0–2.6s（逼近預設 5s 上限），且 `components.test.tsx` 與 `stage3.test.tsx` 輸出大量 React `act(...)` 警告。Playwright E2E 未啟動真實服務故標記為**無法確認**。
+  - **Flutter (`flutter test`)**：本機 MCP Dart SDK 為 3.10.3，不滿足 `app/pubspec.yaml` 的 `^3.11.0`（Flutter 3.50.4），故實際執行結果與覆蓋率標記為**無法確認（環境限制）**。靜態檢視 `app/test/`（6 檔 1,478 行）發現缺少 `ApiClient`、`AuthNotifier`、401 過期與多數錯誤路徑測試。
+  - **CI 缺口**：`.github/workflows/ci.yml` 缺安全掃描（`govulncheck`、`npm audit`、secret scan），Python CI 僅裝 `.[dev,vision,grpc,db]` 漏掉 `ocr`/`llm` extra，且 `@redocly/cli@latest` 未鎖版本（**M-18**）。
+
+### 4.9 Git 與版本控制 — **86 / 100（部分符合）**
+- **依據與優點**：
+  - 共 441 筆 commit，最近 30 筆全數符合 Conventional Commits，語意清楚、粒度適當。
+  - 採 `main` + 短命功能分支與 PR 合併流程。
+  - `.gitignore` 涵蓋 `.env`、`*.pem`、`.venv`、`.dart_tool`、`build/`、研究資料與快取；實測 `.env` 未被追蹤，且倉儲中無大於 500 KB 的二進位追蹤檔。
+- **不足處**：
+  - 疑似測試殘留檔 `ai/_photos_a.png/clean_0.png` 被追蹤在 Git 中（**L-06**）。
+  - `.github/CODEOWNERS:4-15` 仍為 `@member-a`~`@member-d` 佔位帳號（**L-04**）。
+  - 舊版 `SOFTWARE_ENGINEERING_AUDIT_REPORT.md` 曾提交於根目錄（本次覆寫更新，建議未來考量是否置於 `docs/reviews/` 統一管理）。
+
+### 4.10 效能與資源管理 — **73 / 100（部分符合）**
+> 以下區分「靜態分析推測風險」與「實測觀察」。
+- **實測觀察**：
+  - Workbench 部分頁面測試單筆需 2.0–2.6s（與大型元件與 jsdom 渲染有關）。
+  - Python 1,170+ 非 server 單元測試耗時約 5 分鐘（含影像處理）。
+- **靜態分析識別之效能與資源風險**：
+  - **資料庫查詢**：`pgstore/items.go:150-225` 產品搜尋全表掃描 + NFKC Regex + 雙 correlated subquery（**M-03**）；`pgstore/fda_import.go:71-173` 逐筆執行 SQL（約 8,000–10,000 往返，屬離線 CLI 低風險）（**L-02**）；`pgstore/auth.go:54-60` 每次登入都執行全表過期 session 清理（**L-03**）。
+  - **記憶體／磁碟／連線洩漏風險**：
+    - Python `FileCache`（`adapters/cache.py:12-47`）無容量上限、無 TTL、無淘汰，長期運作將撐爆磁碟（**M-11**）。
+    - Python `RecognitionServicer` TTL 快取有 Cache Stampede、DB 失敗沿用舊快取時未設 backoff 導致重試風暴、且在鎖內重建 `CatalogRetriever` 與 `PortionCalibrator`（**M-17**）。
+    - Go `auth.Service` 達 50,000 追蹤帳號時在全域 mutex 內進行 O(N) 兩輪掃描（**M-05b**）；`job.Service` 全域 4 槽位無單一使用者上限且 SSE 訂閱者無上限（**M-05a**）。
+    - Flutter `FoodRecognitionPage` 離頁未取消 SSE `StreamSubscription` 且照片上傳前未壓縮與限大小（**H-04**, **H-05**）。
+    - Workbench `BestFlow.tsx` 上傳與真值提交未傳 `AbortSignal`（**M-19**）；Python `devtools/images.py:139-145` 先讀檔再檢查大小、`server/rpc.py:198` `asyncio.Queue` 無上限（**L-05**）。
+
+### 4.11 文件與開發規範 — **82 / 100（部分符合）**
+- **依據與優點**：
+  - 階層式 `CLAUDE.md`（根目錄 + 4 服務）撰寫極為細緻，涵蓋架構邊界、安全規則與指令。
+  - 具備 `README.md`、`ONBOARDING.md`、`.env.example`、`docs/module-map.md`、`docs/adr/`、開發審查紀錄與 Windows 一鍵腳本。
+- **不足處（文件與實作漂移／缺口）**：
+  - `api/CLAUDE.md:23` 與 `Makefile:95` 仍提及 `sqlc`，但實際專案全採手寫 `pgx`（`internal/pgstore/`）並無 `sqlc`。
+  - `README.md:7-17` 目錄表遺漏 `workbench/`、`configs/`、`scripts/`。
+  - `workbench/README.md:63,96-127` 列出過時網址 `/arch/diagram`、違背現行視覺規範的「頂部膠囊」，且遺漏 `pages/tools/`、`CatalogPage`、`SubmissionsPage`、`useStream`、`FolderPicker`。
+  - **缺少正式營運文件**：無獨立的資料庫 Schema／ER 文件、無集中式環境變數總表（分散於 `.env.example`、`dev.mjs`、`workbench/README.md`）、無正式環境部署與 TLS／Secrets／備份指南。
+
+### 4.12 套件與依賴管理 — **72 / 100（部分符合）**
+- **依據與優點**：
+  - `api/go.mod` 僅 10 個直接依賴且 100% 使用中，具 `go.sum` 鎖定。
+  - `workbench/package.json` 全部依賴固定精確版本（無 `^`/`~`），具 `package-lock.json`。
+- **不足處**：
+  - **[High]** `ai/Dockerfile:1-11` 缺少 `libzbar0`（`pyzbar` 執行期必需），卻又透過 `pip install ".[vision,llm,analytics,server]"` 安裝 5 個全專案未使用的套件（`pandas`、`scipy`、`pulp`、`pgvector`、`minio`），其中 4 個無版本鎖定（**H-10**, **M-20**）。
+  - **[High]** `deploy/docker-compose.yml:29` 的 `migrate/migrate` 未標註 tag（隱含 `:latest`），其餘基礎映像（`pgvector:pg16`、`golang:1.26`、`python:3.12-slim`）均為浮動 tag（**H-12**）。
+  - **[Medium]** `app/pubspec.yaml:36,41` 使用無上限約束 `material_ui: any` 且含未使用依賴 `cupertino_icons`（**M-21**）。
+  - **[Medium]** `Makefile:51,61` 使用 `npm install`（可能改動 lockfile）而非 `npm ci`；`dev.mjs` 與 `Makefile` 安裝的 Python extras 不一致（**L-07**）；`ai/pyproject.toml` `types-protobuf==7.35.1.20260906` 略低於 `protobuf>=7.36.2`。
+  - **無法確認**：`govulncheck`、`pip-audit`、`npm audit`、`flutter pub outdated` 即時漏洞與過期清單（離線唯讀稽核未連網查詢）。
+
+---
+
+## 5. Score Summary
+
+| # | 稽核面向 | 分數 | 狀態 | 核心評分依據 |
 | --- | --- | :---: | :---: | --- |
-| 1 | 專案結構與架構設計 | **86** | 部分符合 | Monorepo 分層與 Go/Python 依賴朝內極佳，無循環依賴；扣分在 Flutter 跨層依賴、Go `Preprocessor` 歸屬與 `Makefile` 未含 `app/` |
-| 2 | Clean Code 與程式碼品質 | **80** | 部分符合 | 全體靜態分析零警告；扣分在 600–1,431 行大型檔案、多處局部 DRY 重複與 Flutter 未使用 Controller |
-| 3 | SOLID 與物件導向設計 | **83** | 部分符合 | Go 介面與 Python `Protocol`/frozen dataclass 設計優良；扣分在 `SweepMode`/`ColdStartPage` SRP 過重、Flutter DIP 違規與裝飾器順序錯誤 |
-| 4 | 資料庫設計與資料管理 | **82** | 部分符合 | Schema 嚴謹、版本化與 `ai_reader` 隔離完善；扣分在 O(N×M) 掃描、關聯子查詢先於 `LIMIT`、`DeleteAlias` 競態、缺 FK 索引與備份策略無法確認 |
-| 5 | API 與前後端溝通 | **81** | 部分符合 | OpenAPI/Proto 契約與 CI 防漂移紮實；扣分在 503 誤回 401、14 處 `FreeJson` 強轉、`appapi` 缺 `request_id` 與 Flutter 驗證規則不一致 |
-| 6 | 錯誤處理與系統可靠性 | **71** | 部分符合 | 存在 `background.py` 死鎖、`PaddleEngine` 失步、Flutter 凍結／閃退／競態、React 無 `ErrorBoundary` 與 `parseDoc` 永久當機等已確認缺陷 |
-| 7 | 安全性（Security） | **72** | 部分符合 | 基礎加密與防呆優秀；但存在 Auth 全域鎖定 DoS、JSON 32 MB 繞過、冷啟動錯誤洩漏、`dev.mjs` DB 帳密洩漏、`undo_renames` 跨目錄改名、缺安全標頭與 Flutter Release 風險 |
-| 8 | 測試與品質保證（Testing & QA） | **76** | 部分符合 | Go 核心覆蓋率 71%–100%、Python 638 測試全過、Flutter 19 測試全過；扣分在 Workbench 於 Node 24 下 125/267 失敗、缺覆蓋率報告與部分 E2E/邊界測試 |
-| 9 | Git 與版本控制 | **78** | 部分符合 | Commit 紀律優良且無外洩密鑰；扣分在誤提交 `ai/_photos_a.png/clean_0.png`、47 條未清舊分支與 `CODEOWNERS` 佔位帳號 |
-| 10 | 效能與資源管理 | **75** | 部分符合 | 前端設計輕量；但靜態分析確認 `LockedOcr` 阻塞快取、DB 掃描、無連線池、日誌／快取／ZIP／上傳快取無上限與冗餘輪詢 |
-| 11 | 文件與開發規範 | **88** | 部分符合 | `CLAUDE.md`、ADR、任務書、兩輪審查紀錄極為完整；扣分在 `sqlc` 文件殘留、缺正式部署／備份文件與 `app/README.md` 範本未改 |
-| 12 | 套件與依賴管理 | **68** | 部分符合 | Go 依賴極乾淨；但 `npm audit` 19 項漏洞（4 Critical、4 High）、Python 無 lockfile、`ai/Dockerfile` 缺 OCR 依賴、Flutter `material_ui: any` |
-| — | **整體綜合評分（等權平均）** | **78.3** | **部分符合** | **工程根基穩固，修復 Phase 1 高風險問題與依賴漏洞後即可邁入 88+ 水準** |
-
-> [!NOTE]
-> **標記為「無法確認」之項目清單**（依稽核原則不判定為符合）：
-> 1. Python、Workbench、Flutter 之實際測試覆蓋率數值（本機未安裝 `pytest-cov`、前端未啟用 coverage、Flutter 未輸出 `lcov`）。
-> 2. Go 與 Python 第三方套件已知 CVE 清單（本機未安裝 `govulncheck` 與 `pip-audit`）。
-> 3. Workbench Playwright E2E 冒煙測試與 `pgstore`/`objstore` 真實資料庫整合測試之本機執行結果（未啟動本地 Docker Postgres/RustFS 與完整服務鏈）。
-> 4. 線上資料庫／物件儲存備份還原策略、實際壓測效能基準、以及未來個資表之法遵設計。
+| 1 | 專案結構與架構設計 | **84** | 部分符合 | 服務與核心層依賴潔淨、規格驅動；扣分於 Python `evaluation↔devtools` 循環依賴與 Flutter 分層滲漏 |
+| 2 | Clean Code 與程式碼品質 | **74** | 部分符合 | Go/Python/TS Lint & 型別全過；扣分於多處 800–1,400 行巨型檔、驗證／轉換重複碼、死碼與模組編號外露 |
+| 3 | SOLID 與物件導向設計 | **81** | 部分符合 | DIP/ISP 與不可變模型執行良好；扣分於巨型 Handler/Page 違反 SRP 與 Flutter Domain 依賴 `BuildContext` |
+| 4 | 資料庫設計與資料管理 | **80** | 部分符合 | Migration/唯讀 view/參數化/樂觀鎖佳；扣分於缺 FK 索引、搜尋全表掃描、`diary` 更新競態與 `coldstart` `float8`；備份無法確認 |
+| 5 | API 與前後端溝通 | **79** | 部分符合 | OpenAPI strict server + Protobuf/Buf；扣分於 12 MiB Base64 超過 16 MiB 上限、Flutter 未接 `gen/`、Workbench 13 處 `FreeJson` 轉型 |
+| 6 | 錯誤處理與系統可靠性 | **68** | 部分符合 | 存在 Flutter 對話框控制器崩潰、Go 停機孤兒任務、Flutter SSE 無逾時／漏取消／漏回前景、Python DB `NULL` 崩潰 |
+| 7 | 安全性（Security） | **75** | 部分符合 | Argon2id/SQLi/IDOR/DNS rebinding 佳；扣分於 fail-open 認證白名單、Python 例外外洩、Flutter Release 預設、root 容器 |
+| 8 | 測試與品質保證（Testing & QA） | **76** | 部分符合 | Go/Python/Workbench 測試量足且 CI 完善；扣分於 `pgstore`/`objstore` 本機 0%、`act()` 警告與緊迫逾時、CI 缺資安掃描；Flutter/Py-gRPC 無法確認 |
+| 9 | Git 與版本控制 | **86** | 部分符合 | Conventional Commits、無 `.env` 或大檔進版控；扣分於誤追蹤 `ai/_photos_a.png/clean_0.png` 與佔位 `CODEOWNERS` |
+| 10 | 效能與資源管理 | **73** | 部分符合 | 串流節流與多數資源釋放佳；扣分於搜尋全表掃描、`FileCache` 無上限、TTL Stampede、Auth 鎖內 O(N) 掃描、無單用戶任務上限 |
+| 11 | 文件與開發規範 | **82** | 部分符合 | `CLAUDE.md`/ADR/`ONBOARDING.md` 完整；扣分於 `sqlc`/舊路徑文件漂移及缺 DB/部署/環境變數專文 |
+| 12 | 套件與依賴管理 | **72** | 部分符合 | `go.mod`/`package.json` 整潔；扣分於 `ai/Dockerfile` 缺 `libzbar0` 卻裝 5 個未用套件、`migrate:latest`、`material_ui: any`；CVE 無法確認 |
+| — | **整體平均分數** | **78** | **部分符合** | 基礎架構與工程紀律優良，須先修補高風險可靠性、安全與容器缺陷再進入產品化 |
 
 ---
 
-## 6. Issues & Findings（問題與發現清單）
+## 6. Issues & Findings（依嚴重度排序）
 
-> 依嚴重程度排序：**Critical（0 項） → High（13 項） → Medium（16 項） → Low（10 項） → Info（4 項）**。
+> 優先順序定義：`P0`（立即修正）、`P1`（上線前必改）、`P2`（近期排程重構）、`P3`（後續優化）。
 
-### High（高嚴重程度 — 13 項）
+### Critical（1 項）
 
----
-
-#### [H-01] Go 認證模組全域登入鎖定 DoS 風險（`maxTrackedUsernames` 耗盡＋取消計次＋無 IP 限流）
-- **嚴重程度**：High（已確認漏洞）
-- **所屬稽核面向**：7. 安全性（Security）
-- **涉及檔案與程式碼位置**：[`api/internal/auth/auth.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/auth/auth.go#L99-L116)、[`api/internal/auth/auth.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/auth/auth.go#L198-L218)
-  ```go
-  attempt, ok := s.beginAttempt(username)
-  ...
-  match, err := s.verify(ctx, password, hash)
-  if err != nil {
-      // 等待雜湊名額時被取消：仍算一次嘗試，否則可用「送出即取消」繞過計數
-      return User{}, "", err
-  }
-  ```
-- **實際問題說明**：`Login` 先呼叫 `beginAttempt` 寫入 `s.failures`，即使請求在等待 `hashSlots`（上限 4）期間被客戶端中斷也不會撤回紀錄；而當 `len(s.failures) >= 50000`（`maxTrackedUsernames`）且清理過期後仍滿時，`beginAttempt` 直接拒絕所有尚未追蹤的新帳號。同時系統沒有任何 per-IP 限流機制。
-- **為什麼這是一個問題**：未經認證的攻擊者只需佔住 4 個 `hashSlots`，再以極短 timeout 連續送出 50,000 個符合 `^[a-z0-9_.-]{3,32}$` 的虛構帳號，無須等待 Argon2id 計算即可在數秒內填滿 `s.failures`。
-- **可能造成的影響**：所有正常組員帳號（只要未在 `s.failures` 中）將被全面鎖定回傳 `429 TOO_MANY_ATTEMPTS` 長達 15 分鐘，造成登入服務阻斷（Availability DoS）。
-- **建議改善方式**：在 HTTP 邊界加入 per-IP Token Bucket 限流（或於反向代理配置）；對不存在帳號與已知帳號分開追蹤，或改用有界 LRU 淘汰策略而非全域 fail-closed。
-- **修正優先順序**：P1（Phase 1）
+#### [C-01] Flutter 對話框關閉動畫期間提前 `dispose()` `TextEditingController`
+- **嚴重程度**：Critical ｜ **稽核面向**：錯誤處理與系統可靠性 ｜ **修正優先順序**：P0
+- **涉及檔案與位置**：
+  - [`app/lib/features/scan/presentation/scan_page.dart`](file:///c:/Users/User/diet-app/app/lib/features/scan/presentation/scan_page.dart#L314-L315)（及 `#L385`, `#L427-L428`）
+  - [`app/lib/features/scan/presentation/food_recognition_page.dart`](file:///c:/Users/User/diet-app/app/lib/features/scan/presentation/food_recognition_page.dart#L180)（及 `#L265`）
+- **實際問題說明**：在 `_openLogToDiaryDialog()` 與 `_defaultFoodPhotoPicker()` 中建立區域 `TextEditingController`，並於 `try { await showDialog(...); } finally { controller.dispose(); }` 立即釋放。
+- **為什麼這是一個問題**：Flutter 的 `showDialog` 在 `Navigator.pop()` 時即完成 Future，但對話框退場動畫（約 150ms）尚未結束，內層 `TextField` 仍持有並重繪該 controller。
+- **可能造成的影響**：使用者取消或快速關閉對話框時觸發 `A TextEditingController was used after being disposed` 執行期例外／畫面崩潰。
+- **建議改善方式**：比照 `diary_page.dart:414`（`_EditDiaryEntryDialog`）與 `food_recognition_page.dart:1115`（`_CatalogSearchDialog`），抽離為獨立 `StatefulWidget`，在 `State.dispose()` 中釋放 controller。
 
 ---
 
-#### [H-02] Go Workbench JSON 端點 1 MB 本文上限可透過偽造 `Content-Type: multipart/` 繞過至 32 MB
-- **嚴重程度**：High（已確認漏洞）
-- **所屬稽核面向**：7. 安全性（Security）／ 5. API 與前後端溝通
-- **涉及檔案與程式碼位置**：[`api/internal/workbench/handler.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/workbench/handler.go#L142-L178)
-  ```go
-  limit := maxJSON
-  if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err == nil && strings.HasPrefix(mt, "multipart/") {
-      limit = maxMultipartBytes
-  }
-  r.Body = http.MaxBytesReader(w, r.Body, limit)
-  ```
-- **實際問題說明**：`limitBody` 只要見到 `Content-Type: multipart/...` 就將上限放寬至 32 MB，但 `oapi-codegen` 產生的 JSON handler 使用 `json.NewDecoder(r.Body)` 時並不會檢查 `Content-Type` 是否為 `application/json`。
-- **為什麼這是一個問題**：未認證的端點（如 `POST /workbench/v1/auth/login`）與所有 JSON 端點都可被呼叫端以 `Content-Type: multipart/form-data; boundary=x` 夾帶 32 MB JSON 本文繞過 1 MB 限制。
-- **可能造成的影響**：攻擊者可將單次請求的記憶體與 JSON 解析 CPU 消耗放大 32 倍，增加 OOM 與 DoS 風險。
-- **建議改善方式**：僅對實際接受檔案上傳的路徑（`POST /workbench/v1/dev/images` 與 `PUT /workbench/v1/coldstart/submissions/{id}/images/{kind}`）允許 `multipart/*` 與 32 MB 上限；其餘含本文路由強制要求 `application/json` 並套用 `maxJSON`（1 MB）。
-- **修正優先順序**：P1（Phase 1）
+### High（12 項）
+
+#### [H-01] Go `job.Service` 優雅停機死鎖與孤兒 `running` 任務
+- **嚴重程度**：High ｜ **稽核面向**：錯誤處理與系統可靠性 ｜ **修正優先順序**：P0
+- **涉及檔案與位置**：
+  - [`api/internal/job/service.go`](file:///c:/Users/User/diet-app/api/internal/job/service.go#L231-L258)（及 `#L267`）
+  - [`api/cmd/server/main.go`](file:///c:/Users/User/diet-app/api/cmd/server/main.go#L111-L121)
+- **實際問題說明**：背景任務使用 `context.Background()`（上限 120s），`Shutdown(ctx)` 不取消進行中的 `runCtx`；`main.go` 共用單一 10s `shutdownCtx` 先等 `srv.Shutdown`（被開啟中的 SSE 連線阻塞）再等 `jobSvc.Shutdown`。
+- **為什麼這是一個問題**：部署或重啟時若有辨識任務執行中，10s 內幾乎必定逾時強制終止，且系統啟動時沒有清理殘留任務的機制。
+- **可能造成的影響**：資料庫 `jobs` 留下永久 `status = 'running'` / `'queued'` 的孤兒紀錄，前端無限等待。
+- **建議改善方式**：在 `job.Service` 維護可取消的 `baseCtx` 與關閉所有 SSE 訂閱者的訊號；於 `srv.Shutdown` 前先關閉 SSE 訂閱者並給予獨立停機預算；啟動時將超過 `DefaultTaskTimeout` 的舊 `queued`/`running` 任務標記為 `failed`。
+
+#### [H-02] 辨識影像 Body 上限不匹配導致合法 12 MiB 圖片遭 `413` 拒絕
+- **嚴重程度**：High ｜ **稽核面向**：API 與前後端溝通 ｜ **修正優先順序**：P0
+- **涉及檔案與位置**：
+  - [`api/internal/appapi/handler.go`](file:///c:/Users/User/diet-app/api/internal/appapi/handler.go#L78-L80)（及 `#L855-L865`）
+  - [`api/internal/recognition/service.go`](file:///c:/Users/User/diet-app/api/internal/recognition/service.go#L25)（及 `#L112-L122`）
+- **實際問題說明**：`recognition.MaxImageBytes = 12 MiB`，但 Base64 編碼後即為精確 `16 MiB`，加上 JSON 欄位外殼必然超過 `appapi.MaxRecognitionBodyBytes = 16 MiB`；且 `decodeBase64Image` 在 `DecodeString` 配置完整記憶體後才檢查大小。
+- **為什麼這是一個問題**：規格宣稱支援 12 MiB 影像卻在中介層提前擋掉，同時浪費超大 Base64 字串的解碼配置。
+- **可能造成的影響**：接近 12 MiB 的合法高解析照片無法上傳，且大請求增加 GC 壓力。
+- **建議改善方式**：將 `MaxRecognitionBodyBytes` 調升至 `(12<<20)*4/3 + (64<<10)`（約 16.1 MiB）；並在 `decodeBase64Image` 先以 `base64.StdEncoding.DecodedLen(len(encoded)) > MaxImageBytes` 提前拒絕。
+
+#### [H-03] Go `appapi` 認證採 Fail-Open 白名單
+- **嚴重程度**：High ｜ **稽核面向**：安全性 ｜ **修正優先順序**：P0
+- **涉及檔案與位置**：[`api/internal/appapi/handler.go`](file:///c:/Users/User/diet-app/api/internal/appapi/handler.go#L84-L95)（及 `#L138-L161`）
+- **實際問題說明**：認證中介層以 `if !protectedOperations[operationID] { return f }` 判斷是否放行。
+- **為什麼這是一個問題**：安全控制應採「預設拒絕（Fail-Closed）」。白名單制一旦新增端點忘記加入 map，將完全繞過認證。
+- **可能造成的影響**：未來新增個人飲食／設定端點時可能意外公開敏感資料或寫入權限。
+- **建議改善方式**：改為 `publicOperations` 公開白名單（僅 `GetHealth`、`Login`、`GetProductByBarcode`、`ParseInvoice`），或直接依據 `oapi-codegen` 注入的 `BearerAuthScopes` context key 與 OpenAPI `security` 保持單一真相來源。
+
+#### [H-04] Flutter SSE 缺讀取逾時、離頁未取消訂閱、缺前景回復補齊
+- **嚴重程度**：High ｜ **稽核面向**：錯誤處理與系統可靠性 ｜ **修正優先順序**：P0
+- **涉及檔案與位置**：
+  - [`app/lib/core/api/api_client.dart`](file:///c:/Users/User/diet-app/app/lib/core/api/api_client.dart#L191-L247)
+  - [`app/lib/features/scan/presentation/food_recognition_page.dart`](file:///c:/Users/User/diet-app/app/lib/features/scan/presentation/food_recognition_page.dart#L425-L456)
+- **實際問題說明**：`getSseDataEvents` 僅在建立連線時設 15s timeout，`await for (final line in lines)` 無 chunk 逾時；`_watchOrPollJob` 離頁時僅遞增 `_pollEpoch` 未取消 `StreamSubscription`；未監聽 `AppLifecycleState.resumed` 呼叫 `GET /jobs/{id}`（違反 `app/CLAUDE.md`）。
+- **為什麼這是一個問題**：行動網路極常發生半開連線與切背景暫停，缺少讀取逾時與前景補齊會使 UI 永久卡死。
+- **可能造成的影響**：辨識畫面永久停在「辨識中」，且離頁後底層 HTTP 長連線與記憶體持續洩漏。
+- **建議改善方式**：對 SSE 串流加入 25–35s per-chunk timeout（大於 Go 15s keepalive）逾時即退回輪詢；保存 `StreamSubscription` 並於 `dispose()`／新任務時 `cancel()`；以 `AppLifecycleListener` 在 `onResume` 補查未完成任務。
+
+#### [H-05] Flutter 食物照片選取器於正式版仍開放任意本機路徑讀取，且無大小／格式檢查與壓縮
+- **嚴重程度**：High ｜ **稽核面向**：安全性 / 效能與資源管理 ｜ **修正優先順序**：P1
+- **涉及檔案與位置**：[`app/lib/features/scan/presentation/food_recognition_page.dart`](file:///c:/Users/User/diet-app/app/lib/features/scan/presentation/food_recognition_page.dart#L179-L267)
+- **實際問題說明**：僅範例照片按鈕受 `kDebugMode` 限制，任意路徑輸入與 `File(rawPath).readAsBytes()` 在 Release 仍開放；未檢查檔案大小、JPEG/PNG 魔數或執行影像壓縮。
+- **為什麼這是一個問題**：違反 `app/CLAUDE.md`（`scan/` 應做壓縮），大檔會造成 OOM 或 413 錯誤，且正式版不應暴露任意檔案路徑讀取入口。
+- **可能造成的影響**：記憶體溢位崩潰、上傳失敗、不當檔案存取面。
+- **建議改善方式**：導入 `image_picker` 搭配解析度與品質壓縮，上傳前檢驗上限（如 ≤10 MiB）與 JPEG/PNG header，並將手動路徑輸入鎖在 `kDebugMode`。
+
+#### [H-06] Flutter `401 Unauthorized` 工作階段過期處理遺漏且散落 7 處
+- **嚴重程度**：High ｜ **稽核面向**：錯誤處理與系統可靠性 ｜ **修正優先順序**：P1
+- **涉及檔案與位置**：
+  - 遺漏處：[`app/lib/features/diary/data/http_diary_repository.dart`](file:///c:/Users/User/diet-app/app/lib/features/diary/data/http_diary_repository.dart#L187-L206)、[`app/lib/features/diary/presentation/diary_page.dart`](file:///c:/Users/User/diet-app/app/lib/features/diary/presentation/diary_page.dart#L107-L122)、[`app/lib/features/scan/presentation/food_recognition_page.dart`](file:///c:/Users/User/diet-app/app/lib/features/scan/presentation/food_recognition_page.dart#L1159-L1165)
+- **實際問題說明**：Token 過期後，飲食紀錄列表與目錄搜尋未呼叫 `clearExpiredSession`，反而直接把原始 `ApiException(401)` 印到畫面上；其餘 7 處則重複手寫 `if (e.statusCode == 401)`。
+- **為什麼這是一個問題**：認證狀態與 UI 脫節，使用者不知道需重新登入。
+- **可能造成的影響**：過期後核心頁面無法操作且暴露技術錯誤訊息。
+- **建議改善方式**：於 `ApiClient` 注入集中式 `onUnauthorized` 回呼清除過期 session，移除散落 7 處的重複判斷。
+
+#### [H-07] Python 錯誤訊息直接外洩底層例外細節（潛在 API Key / DB / stderr）
+- **嚴重程度**：High ｜ **稽核面向**：安全性 ｜ **修正優先順序**：P1
+- **涉及檔案與位置**：
+  - [`ai/src/dietai/adapters/llm/litellm_client.py`](file:///c:/Users/User/diet-app/ai/src/dietai/adapters/llm/litellm_client.py#L93-L95)
+  - [`ai/src/dietai/server/rpc.py`](file:///c:/Users/User/diet-app/ai/src/dietai/server/rpc.py#L91-L99)
+  - [`ai/src/dietai/server/recognition.py`](file:///c:/Users/User/diet-app/ai/src/dietai/server/recognition.py#L124-L127)
+  - [`ai/src/dietai/adapters/ocr/paddle.py`](file:///c:/Users/User/diet-app/ai/src/dietai/adapters/ocr/paddle.py#L151-L159)
+- **實際問題說明**：將 LiteLLM、psycopg 與 PaddleOCR 子行程 `stderr`（最多 800 字元）原文直接塞進 `VlmError`／`OcrUnavailableError`／`RpcError`。
+- **為什麼這是一個問題**：部分 LLM SDK 例外訊息包含含 `?key=...` 的請求 URL 或內部端點；DB 與子行程錯誤暴露內部拓撲。
+- **可能造成的影響**：透過 gRPC 錯誤細節或開發工具介面外洩敏感資訊（屬於潛在資訊洩漏風險；Go `recognition` 對 APP 端已做一層遮蔽）。
+- **建議改善方式**：詳細例外僅寫入伺服器端遮罩日誌，gRPC `RpcError` 只回傳固定安全中文訊息與 `ErrorInfo.reason`。
+
+#### [H-08] Python `PostgresPortionStore.observations()` 遇資料庫 `NULL` 崩潰
+- **嚴重程度**：High ｜ **稽核面向**：錯誤處理與系統可靠性 ｜ **修正優先順序**：P0
+- **涉及檔案與位置**：[`ai/src/dietai/adapters/db/calibration.py`](file:///c:/Users/User/diet-app/ai/src/dietai/adapters/db/calibration.py#L50-L57)
+- **實際問題說明**：當 `predicted` 或 `actual` 為 `None` 時，`isinstance(None, Decimal)` 為 `False`，轉而執行 `Decimal(str(None))`（即 `Decimal("None")`）直接拋出 `decimal.InvalidOperation`，永遠到不了下方的 `if pred_dec is None: continue`；且非 `Decimal` 浮點數繞過 `clean_decimal` 的 NaN/Inf 檢查。
+- **為什麼這是一個問題**：單筆不完整資料就會中斷整批份量校正觀測值載入。
+- **可能造成的影響**：份量校正器（`PortionCalibrator`）無法更新或服務報錯。
+- **建議改善方式**：先檢查 `if predicted is None or actual is None: continue`，其餘值轉 `Decimal` 後一律經 `clean_decimal()` 驗證。
+
+#### [H-09] Flutter Release 建置預設明文 URL、debug 簽章與範本 `applicationId`
+- **嚴重程度**：High ｜ **稽核面向**：安全性 ｜ **修正優先順序**：P1
+- **涉及檔案與位置**：
+  - [`app/lib/core/api/api_config.dart`](file:///c:/Users/User/diet-app/app/lib/core/api/api_config.dart#L6-L9)（及 `#L36-L38`）
+  - [`app/android/app/build.gradle.kts`](file:///c:/Users/User/diet-app/app/android/app/build.gradle.kts#L23)（及 `#L35-L39`）
+- **實際問題說明**：`defaultApiBaseUrl` 預設為明文 `http://10.0.2.2:8080` 且 `ApiBaseUrlNotifier.build()` 在 `kReleaseMode` 未檢核 HTTPS；`build.gradle.kts` `release` 採用 `signingConfigs.getByName("debug")` 且 `applicationId` 仍為 `tw.edu.yourschool.diet_app`。
+- **為什麼這是一個問題**：建置腳本漏傳 `--dart-define=API_BASE_URL` 會產出無法連線且非 HTTPS 的正式包；debug 簽章不可用於正式發佈。
+- **可能造成的影響**：正式版安全與發佈阻斷。
+- **建議改善方式**：在 `kReleaseMode` 強制檢查 `API_BASE_URL` 為合法 `https://`；發佈前配置正式簽章與實際 `applicationId`。
+
+#### [H-10] `ai/Dockerfile` 缺少系統套件 `libzbar0` 且以 `root` 執行
+- **嚴重程度**：High ｜ **稽核面向**：安全性 / 套件與依賴管理 ｜ **修正優先順序**：P1
+- **涉及檔案與位置**：[`ai/Dockerfile`](file:///c:/Users/User/diet-app/ai/Dockerfile#L1-L11)
+- **實際問題說明**：`apt-get install` 僅安裝 `libgl1` 與 `libglib2.0-0`，未安裝 `pyzbar==0.1.9` 所需的 `libzbar0`（CI 在 `.github/workflows/ci.yml:136` 有明確安裝）；且未設定 `USER`，容器以 `root` 執行。
+- **為什麼這是一個問題**：容器內呼叫 `pyzbar` 將在執行期拋出 `ImportError: Unable to find zbar shared library`；以 `root` 執行違反最小權限原則。
+- **可能造成的影響**：Docker 部署環境條碼相關功能故障，且增加容器逃逸風險面。
+- **建議改善方式**：加入 `libzbar0`，建立非特權帳號（如 `useradd -r -u 10001 appuser`）並以 `USER appuser` 啟動。
+
+#### [H-11] `api/Dockerfile` 未採用 distroless `:nonroot` 映像
+- **嚴重程度**：High ｜ **稽核面向**：安全性 ｜ **修正優先順序**：P1
+- **涉及檔案與位置**：[`api/Dockerfile`](file:///c:/Users/User/diet-app/api/Dockerfile#L8)
+- **實際問題說明**：使用 `FROM gcr.io/distroless/static-debian12`，預設以 UID 0 (`root`) 執行。
+- **為什麼這是一個問題**：對外暴露 HTTP 服務應採非 root 執行以降低漏洞影響。
+- **可能造成的影響**：違反容器最小權限安全基線。
+- **建議改善方式**：改為 `FROM gcr.io/distroless/static-debian12:nonroot`。
+
+#### [H-12] `deploy/docker-compose.yml` 使用未鎖定 tag 的 `migrate/migrate`（`:latest`）與浮動基礎映像
+- **嚴重程度**：High ｜ **稽核面向**：套件與依賴管理 ｜ **修正優先順序**：P1
+- **涉及檔案與位置**：[`deploy/docker-compose.yml`](file:///c:/Users/User/diet-app/deploy/docker-compose.yml#L8)（及 `#L29`, `#L38`）、`api/Dockerfile:1,8`、`ai/Dockerfile:1`
+- **實際問題說明**：`image: migrate/migrate` 未指定版本號（自動拉取 `:latest`），其餘基礎映像也未鎖定小版號或 digest。
+- **為什麼這是一個問題**：上游更新可能造成不可重現建置或破壞性 migration CLI 變更，亦有供應鏈風險。
+- **可能造成的影響**：部署突然中斷或資料庫遷移異常。
+- **建議改善方式**：明確鎖定 `migrate/migrate:v4.18.x` 及所有基礎映像版本或 `@sha256:` digest。
 
 ---
 
-#### [H-03] 正式冷啟動路徑 `Preprocessor.Preprocess` 洩漏內部錯誤原文並永久寫入資料庫
-- **嚴重程度**：High（已確認缺陷／違反 `api/CLAUDE.md` 規範）
-- **所屬稽核面向**：7. 安全性（Security）／ 6. 錯誤處理與系統可靠性
-- **涉及檔案與程式碼位置**：[`api/internal/workbench/preprocessor.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/workbench/preprocessor.go#L56-L95)（由 [`api/internal/coldstart/service.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/coldstart/service.go#L185) 呼叫）
-  ```go
-  q, err := p.ai.CheckQuality(ctx, &dietaiv1.CheckQualityRequest{Image: input()})
-  if err != nil {
-      out.Error = "品質檢查失敗：" + toError(err).Message
-      return out
-  }
-  ```
-- **實際問題說明**：`Preprocessor.Preprocess` 直接將 gRPC 轉換後的原始錯誤訊息（`toError(err).Message`）寫入 `out.Error`，隨後由 `coldstart.Service.UploadImage` 寫入 `product_submissions.preprocess` JSONB 並以 HTTP 200 回傳給前端。
-- **為什麼這是一個問題**：`api/CLAUDE.md` 明確規定「要上線的路由（非 `/dev/`）在 5xx 時只回固定訊息與 `request_id`，原文只寫進日誌（`publicError`）」。此處因回傳 HTTP 200 而完全繞過 `publicError()` 防護。
-- **可能造成的影響**：內部主機位址、連接埠、gRPC 連線錯誤或 Python 例外細節（如 `dial tcp ...`、檔名路徑）會永久儲存在 PostgreSQL 並直接顯示在瀏覽器端。
-- **建議改善方式**：在 `Preprocessor` 中對非業務錯誤（5xx／連線失敗／`INTERNAL`）改以 `slog.ErrorContext` 記錄原文與 `request_id`，僅於 `out.Error` 寫入安全固定提示與 `request_id`（必要時附 `Reason` 代碼）。
-- **修正優先順序**：P1（Phase 1）
+### Medium（21 項）
+
+#### [M-01] Python `evaluation` 與 `devtools` 套件級循環依賴
+- **嚴重程度**：Medium ｜ **面向**：架構設計 ｜ **優先順序**：P2
+- **位置**：[`ai/src/dietai/evaluation/recognition.py`](file:///c:/Users/User/diet-app/ai/src/dietai/evaluation/recognition.py#L21)（import `devtools.configs.config_from_override`，反方向 `devtools/` 有 11 檔 import `evaluation`）。
+- **問題與影響**：破壞單向分層，重構時易引發執行期 circular import。
+- **建議改善**：將 `config_from_override` 與 `ConfigError` 抽至獨立共用模組（如 `dietai/config_override.py`）。
+
+#### [M-02] Flutter 分層與依賴方向違規（Domain import UI、跨 feature 耦合）
+- **嚴重程度**：Medium ｜ **面向**：架構設計 / SOLID ｜ **優先順序**：P2
+- **位置**：[`app/lib/features/scan/domain/food_recognition.dart`](file:///c:/Users/User/diet-app/app/lib/features/scan/domain/food_recognition.dart#L3)（`#L166-L167`、`#L127`）、[`app/lib/features/diary/data/http_diary_repository.dart`](file:///c:/Users/User/diet-app/app/lib/features/diary/data/http_diary_repository.dart#L151-L206)、`diary_page.dart:6`、`profile_page.dart:7-8`。
+- **問題與影響**：Domain 層相依 `material_ui` 的 `BuildContext`、`rawJson` 滲漏至 UI、`data/` 混放 UI filter 與 Provider，降低可測試性與 feature 獨立性。
+- **建議改善**：將 `FoodPhotoPicker` 移至 `presentation/`；將應用層 Provider／篩選狀態移出 `data/`。
+
+#### [M-03] 產品目錄搜尋全表掃描、即時 NFKC Regex 與雙重 Correlated Subqueries
+- **嚴重程度**：Medium ｜ **面向**：資料庫設計 / 效能 ｜ **優先順序**：P2
+- **位置**：[`api/internal/pgstore/items.go`](file:///c:/Users/User/diet-app/api/internal/pgstore/items.go#L150-L225)、[`db/migrations/000003_food_catalog.up.sql`](file:///c:/Users/User/diet-app/db/migrations/000003_food_catalog.up.sql#L41-L95)。
+- **問題與影響**：對 `ai_food_items_v1` 做前綴萬用字元 `ILIKE '%...%'` + 即時 NFKC 正規化 + `COUNT(*) OVER()` + 每列兩次別名子查詢，隨產品數成長呈線性劣化（靜態分析風險，無實測 `EXPLAIN ANALYZE`）。
+- **建議改善**：新增預先正規化欄位與 `pg_trgm` GIN 索引，合併兩次 `food_aliases` 子查詢為單一 `LATERAL` 聚合。
+
+#### [M-04] `diary.Service.UpdateEntry` 存在 Lost-Update 視窗且重置 `meal_entry_items.created_at`
+- **嚴重程度**：Medium ｜ **面向**：資料庫設計 ｜ **優先順序**：P2
+- **位置**：[`api/internal/diary/service.go`](file:///c:/Users/User/diet-app/api/internal/diary/service.go#L118-L143)、[`api/internal/pgstore/diary.go`](file:///c:/Users/User/diet-app/api/internal/pgstore/diary.go#L244-L310)。
+- **問題與影響**：讀與寫分屬兩次交易，並行部分更新會互相覆蓋；刪除重建子項會覆寫 `created_at`，影響 `ai_portion_observations_v1` 的時間序列分析。
+- **建議改善**：改為單一交易內 `SELECT ... FOR UPDATE` 讀改寫，並保留原始 `created_at`（或增設 `updated_at`）。
+
+#### [M-05] 資料庫缺少外鍵／視圖關聯索引、Go 併發公平性與 Auth 全域鎖 O(N) 掃描
+- **嚴重程度**：Medium ｜ **面向**：資料庫設計 / 效能與資源管理 ｜ **優先順序**：P2
+- **位置**：
+  - 索引：[`db/migrations/000003_food_catalog.up.sql`](file:///c:/Users/User/diet-app/db/migrations/000003_food_catalog.up.sql#L41-L44)（缺 `food_aliases(food_id)`）、[`db/migrations/000002_coldstart.up.sql`](file:///c:/Users/User/diet-app/db/migrations/000002_coldstart.up.sql#L53-L66)（缺 `product_submissions(product_id, created_by)`）。
+  - 公平性（M-05a）：[`api/internal/job/service.go`](file:///c:/Users/User/diet-app/api/internal/job/service.go#L18)（全域 4 槽位無單一使用者上限、SSE 訂閱者無上限）。
+  - Auth 鎖（M-05b）：[`api/internal/auth/auth.go`](file:///c:/Users/User/diet-app/api/internal/auth/auth.go#L206-L253)（達 50,000 追蹤帳號時於全域 mutex 內進行兩輪全掃描，且無 Per-IP 限流）。
+- **建議改善**：新增補索引 migration；`job.Service` 加入 per-user 併發與 SSE 上限；`auth.Service` 改用 O(1) LRU 淘汰並於邊界層加 Per-IP 限流。
+
+#### [M-06] Workbench `crossSite` 防護忽略 Origin Scheme 且無條件信任 `X-Forwarded-Host`
+- **嚴重程度**：Medium ｜ **面向**：安全性 ｜ **優先順序**：P2
+- **位置**：[`api/internal/workbench/crosssite.go`](file:///c:/Users/User/diet-app/api/internal/workbench/crosssite.go#L27-L38)。
+- **問題與影響**：未檢查 `u.Scheme`（HTTPS 部署可能接受 `http://` Origin），且未經可信代理設定即信任 `X-Forwarded-Host`。
+- **建議改善**：啟用 `SecureCookie` 時強制 `u.Scheme == "https"`，並僅在顯式啟用 trusted-proxy 時採用 `X-Forwarded-Host`。
+
+#### [M-07] `pgstore/coldstart.go` 使用 `float8` 轉型且多表查詢未包唯讀交易
+- **嚴重程度**：Medium ｜ **面向**：資料庫設計 ｜ **優先順序**：P2
+- **位置**：[`api/internal/pgstore/coldstart.go`](file:///c:/Users/User/diet-app/api/internal/pgstore/coldstart.go#L64-L70)（及 `#L144-L195`）。
+- **問題與影響**：與其他 `pgstore` 檔保留 `NUMERIC::text` 不一致，存在浮點精度微幅誤差與多查詢撕裂讀取（torn read）風險。
+- **建議改善**：將 `GetSubmission`、`ProductByGTIN` 包入 `RepeatableRead` 唯讀交易，並視規格評估對齊十進位字串。
+
+#### [M-08] `httpmw.Recover` 500 回應缺少 `request_id` 且安全標頭缺 CSP / HSTS
+- **嚴重程度**：Medium ｜ **面向**：錯誤處理 / 安全性 ｜ **優先順序**：P2
+- **位置**：[`api/internal/platform/httpmw/httpmw.go`](file:///c:/Users/User/diet-app/api/internal/platform/httpmw/httpmw.go#L16-L24)（及 `#L70-L91`）。
+- **問題與影響**：Panic 發生時違反 `api/CLAUDE.md`（5xx 須回 `request_id`）難以追查日誌；缺少 CSP/HSTS 縱深防禦。
+- **建議改善**：於 `Recover` 回應帶入 `requestid.From(r.Context())`，並加入基線 CSP 與可選 HSTS。
+
+#### [M-09] Go `aiclient` 硬編碼不加密 gRPC 且串流錯誤未自動包裝；Flutter 未接入 `gen/` 產碼
+- **嚴重程度**：Medium ｜ **面向**：API 與前後端溝通 / 安全性 ｜ **優先順序**：P2
+- **位置**：[`api/internal/platform/aiclient/client.go`](file:///c:/Users/User/diet-app/api/internal/platform/aiclient/client.go#L39-L47)（`#L88-L96`）；Flutter [`app/lib/features/scan/data/http_food_recognition_repository.dart`](file:///c:/Users/User/diet-app/app/lib/features/scan/data/http_food_recognition_repository.dart#L47-L63)、`http_diary_repository.dart:111-145`、`http_catalog_repository.dart:35-49`。
+- **問題與影響**：跨機部署時無法透過設定啟用 gRPC TLS；串流呼叫端易漏包 `aiclient.FromError`；Flutter 缺必填欄位驗證且未知 `Job.status` 靜默回 `queued` 導致輪詢空轉 60 次。
+- **建議改善**：`aiclient` 支援可選 TLS 憑證並包裝 `grpc.ClientStream` 的 `RecvMsg`/`SendMsg`；Flutter 接入 `openapi-generator` 或統一必填欄位檢查。
+
+#### [M-10] Workbench 13 處 `as Promise<unknown> as Promise<...>` 繞過 OpenAPI 型別檢查
+- **嚴重程度**：Medium ｜ **面向**：API 與前後端溝通 ｜ **優先順序**：P2
+- **位置**：`FolderPicker.tsx:30,51`、`SweepMode.tsx:599,603,606`、`ResultStep.tsx:86,102`、`AdaptiveResults.tsx:23,141,159`、`BestFlow.tsx:117,127`、`E1Results.tsx:35-38,164,186`、`NamingPage.tsx:20-28,70,110,117`。
+- **問題與影響**：因 `openapi/workbench.yaml` 使用 `FreeJson`，後端改名欄位時前端編譯不會報錯。
+- **建議改善**：於 `workbench.yaml` 補齊具體 response schema 並重新 `make gen`。
+
+#### [M-11] Python `FileCache`（VLM / OCR 磁碟快取）無容量上限、無 TTL、無淘汰
+- **嚴重程度**：Medium ｜ **面向**：效能與資源管理 ｜ **優先順序**：P2
+- **位置**：[`ai/src/dietai/adapters/cache.py`](file:///c:/Users/User/diet-app/ai/src/dietai/adapters/cache.py#L12-L47)、`adapters/llm/factory.py:59-61`、`server/__main__.py:86`。
+- **問題與影響**：長期運行下快取目錄只增不減，有撐爆磁碟風險。
+- **建議改善**：加入最大檔案數／容量上限與 LRU/TTL 清理機制。
+
+#### [M-12] Python 停機未關閉 `OCR_EXECUTOR` 且 `ocr.close()` 與 `LockedOcr` 競態
+- **嚴重程度**：Medium ｜ **面向**：錯誤處理與系統可靠性 ｜ **優先順序**：P2
+- **位置**：[`ai/src/dietai/server/__main__.py`](file:///c:/Users/User/diet-app/ai/src/dietai/server/__main__.py#L208-L211)、[`ai/src/dietai/server/label.py`](file:///c:/Users/User/diet-app/ai/src/dietai/server/label.py#L29)、`adapters/ocr/paddle.py:194-203`。
+- **問題與影響**：停機逾時仍有請求在跑時直接操作 `self._proc` 會引發執行緒競態，且執行緒池未回收。
+- **建議改善**：由 `LockedOcr` 提供加鎖的 `close()` 並於 `finally` 關閉 `OCR_EXECUTOR`。
+
+#### [M-13] Flutter 多處非同步競態條件與 `initState` 同步 `setState`
+- **嚴重程度**：Medium ｜ **面向**：錯誤處理與系統可靠性 ｜ **優先順序**：P2
+- **位置**：[`app/lib/features/scan/presentation/food_recognition_page.dart`](file:///c:/Users/User/diet-app/app/lib/features/scan/presentation/food_recognition_page.dart#L1126-L1171)、[`app/lib/core/auth/auth_state.dart`](file:///c:/Users/User/diet-app/app/lib/core/auth/auth_state.dart#L97-L141)、[`app/lib/features/diary/presentation/diary_page.dart`](file:///c:/Users/User/diet-app/app/lib/features/diary/presentation/diary_page.dart#L210-L270)。
+- **問題與影響**：目錄快速搜尋時舊回應覆寫新結果；登入未完成前登出可能被舊登入覆寫回已登入；刪除／編輯無防連點鎖。
+- **建議改善**：加入遞增 `_requestId` 序號檢查、移除 `initState` 同步 `setState`、為卡片操作加 in-flight 狀態鎖。
+
+#### [M-14] Flutter 任務輪詢遇單次暫時性網路錯誤即中止
+- **嚴重程度**：Medium ｜ **面向**：錯誤處理與系統可靠性 ｜ **優先順序**：P2
+- **位置**：[`app/lib/features/scan/presentation/food_recognition_page.dart`](file:///c:/Users/User/diet-app/app/lib/features/scan/presentation/food_recognition_page.dart#L458-L499)。
+- **問題與影響**：行動網路瞬斷即停止輪詢，迫使使用者手動點擊重試。
+- **建議改善**：對非 401/404 的網路錯誤允許連續退避重試 3 次。
+
+#### [M-15] LLM 提示詞清理未跳脫 `<` / `>` XML 標籤
+- **嚴重程度**：Medium ｜ **面向**：安全性 ｜ **優先順序**：P2
+- **位置**：[`ai/src/dietai/recognition/rag.py`](file:///c:/Users/User/diet-app/ai/src/dietai/recognition/rag.py#L32-L37)（及 `#L194-L203`）。
+- **問題與影響**：使用者 `hint` 可傳入 `</user_hint>` 干擾提示詞邊界（雖受規則 1 限制無法偽造熱量數字，但可干擾品名與克數推估）。
+- **建議改善**：在 `_sanitize_prompt_text` 移除或替換 `<`、`>`。
+
+#### [M-16] 開發模式（`WORKBENCH_DEV_TOOLS=1`）本機路徑白名單與 symlink / undo 邊界缺口
+- **嚴重程度**：Medium ｜ **面向**：安全性 ｜ **優先順序**：P2
+- **位置**：[`ai/src/dietai/devtools/folders.py`](file:///c:/Users/User/diet-app/ai/src/dietai/devtools/folders.py#L27-L31)、[`ai/src/dietai/devtools/images.py`](file:///c:/Users/User/diet-app/ai/src/dietai/devtools/images.py#L139-L161)、[`ai/src/dietai/devtools/rename_by_truth.py`](file:///c:/Users/User/diet-app/ai/src/dietai/devtools/rename_by_truth.py#L199)。
+- **問題與影響**：`list_images` 未對 `p.resolve()` 檢查測試集 symlink；`rename_by_truth.undo` 未帶 `allowed_root`；`load_image` 讀檔前未先檢查 `stat().st_size`。
+- **建議改善**：檢查 `is_test_split(p.resolve())`、`load_image` 先查檔案大小、補上 `allowed_root` 並考慮支援可選 `WORKBENCH_ALLOWED_ROOTS`。
+
+#### [M-17] Python `RecognitionServicer` TTL 快取存在 Stampede、失敗重試風暴與鎖內重建
+- **嚴重程度**：Medium ｜ **面向**：效能與資源管理 ｜ **優先順序**：P2
+- **位置**：[`ai/src/dietai/server/recognition.py`](file:///c:/Users/User/diet-app/ai/src/dietai/server/recognition.py#L100-L184)。
+- **問題與影響**：TTL 到期時多請求並發重查 DB；DB 故障沿用舊快取時未設 backoff 導致每筆請求重打失敗 DB；`CatalogRetriever` 與 `PortionCalibrator.fit` 在鎖內執行阻塞所有執行緒。
+- **建議改善**：加入 single-flight 更新鎖、失敗 backoff（如 30s），並將索引／擬合移至鎖外。
+
+#### [M-18] `deploy/docker-compose.yml` 缺健康檢查／重啟策略，以及 CI 缺資安掃描與 unpinned `@redocly/cli@latest`
+- **嚴重程度**：Medium ｜ **面向**：測試與品質保證 / 套件與依賴管理 ｜ **優先順序**：P2
+- **位置**：[`deploy/docker-compose.yml`](file:///c:/Users/User/diet-app/deploy/docker-compose.yml#L19-L76)、[`.github/workflows/ci.yml`](file:///c:/Users/User/diet-app/.github/workflows/ci.yml#L130-L235)。
+- **問題與影響**：`minio`/`api`/`ai` 無 `healthcheck` 與 `restart: unless-stopped`、`api` 缺依賴 `minio` 且用 MinIO root 帳密；CI 缺 `govulncheck`/`npm audit`/secret scan，且 `@redocly/cli@latest` 可能造成非預期失敗。
+- **建議改善**：補齊 Compose healthcheck／restart／依賴順序；固定 Redocly 版本並在 CI 加入依賴漏洞與密鑰掃描。
+
+#### [M-19] Workbench `BestFlow` 上傳與真值送出缺少 `AbortSignal` 取消機制
+- **嚴重程度**：Medium ｜ **面向**：效能與資源管理 ｜ **優先順序**：P2
+- **位置**：[`workbench/src/pages/results/bestflow/items.ts`](file:///c:/Users/User/diet-app/workbench/src/pages/results/bestflow/items.ts#L71-L83)、[`workbench/src/pages/results/BestFlow.tsx`](file:///c:/Users/User/diet-app/workbench/src/pages/results/BestFlow.tsx#L167-L213)。
+- **問題與影響**：使用者取消或離頁時，進行中的影像上傳與 `PUT .../truth` 不會中斷。
+- **建議改善**：將 `AbortSignal` 傳入 `uploadImage` 與真值請求，於取消／卸載時 `abort()`。
+
+#### [M-20] `ai/Dockerfile` 與 `pyproject.toml` 打包 5 個未使用且多數未鎖版的依賴
+- **嚴重程度**：Medium ｜ **面向**：套件與依賴管理 ｜ **優先順序**：P2
+- **位置**：[`ai/pyproject.toml`](file:///c:/Users/User/diet-app/ai/pyproject.toml#L23)（`#L33`）、[`ai/Dockerfile`](file:///c:/Users/User/diet-app/ai/Dockerfile#L8)。
+- **問題與影響**：`pandas`、`scipy`、`pulp`、`pgvector`、`minio` 全專案未 import 卻打包進正式映像，徒增映像體積與攻擊面。
+- **建議改善**：在實際實作模組五／向量檢索前，從正式 Dockerfile 移除未使用 extras 並為所有依賴加上版本上限。
+
+#### [M-21] Flutter `pubspec.yaml` 使用無約束 `material_ui: any` 與未用依賴；多處巨型檔案與程式碼重複
+- **嚴重程度**：Medium ｜ **面向**：Clean Code / 套件與依賴管理 ｜ **優先順序**：P2
+- **位置**：[`app/pubspec.yaml`](file:///c:/Users/User/diet-app/app/pubspec.yaml#L36)（`#L41`）；巨型檔 `food_recognition_page.dart`（1,322 行）、`SweepMode.tsx`（1,130 行）、`appapi/handler.go`（892 行）、`scan_page.dart`（787 行）。
+- **問題與影響**：`material_ui: any` 易在升級時引入破壞性變更；巨型檔案與重複驗證／格式化邏輯提高維護與審查成本。
+- **建議改善**：將 `material_ui` 鎖定為 `^1.14.0`、移除 `cupertino_icons`；分階段拆分巨型頁面與 handler 並抽出共用驗證器／helper。
 
 ---
 
-#### [H-04] `workbench/scripts/dev.mjs` 可能將寫入權限 `DATABASE_URL` 洩漏給 Python 服務（違反規則 2）
-- **嚴重程度**：High（已確認缺陷／違反根目錄 `CLAUDE.md` 規則 2）
-- **所屬稽核面向**：7. 安全性（Security）／ 1. 專案結構與架構設計
-- **涉及檔案與程式碼位置**：[`workbench/scripts/devEnv.mjs`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/scripts/devEnv.mjs#L33-L46)、[`workbench/scripts/dev.mjs`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/scripts/dev.mjs#L156-L205)
-  ```js
-  // devEnv.mjs:33-46 — 未設定 AI_DATABASE_URL / AI_DB_USER 時回傳 {}
-  // dev.mjs:204
-  const child = spawn(p.cmd, p.args, { cwd: p.cwd, env: { ...process.env, ...p.env } })
-  ```
-- **實際問題說明**：當開發者 Shell 環境已設定具有讀寫權限的 `DATABASE_URL`，但尚未設定 `AI_DATABASE_URL` 或 `AI_DB_USER` 時，`aiStorageEnv()` 回傳空物件 `{}`，`{ ...process.env, ...p.env }` 因而將父行程的寫入型 `DATABASE_URL` 原封不動傳給 `python -m dietai.server`。
-- **為什麼這是一個問題**：直接違反專案根目錄 `CLAUDE.md` 規則 2「Go 是資料庫唯一寫入者：Python 只能透過唯讀帳號讀取 `db/` 中定義的 view」。
-- **可能造成的影響**：Python 服務在本地開發時意外獲得 PostgreSQL 寫入權限，可能掩蓋未遵守唯讀契約的程式碼錯誤或造成意外資料異動。
-- **建議改善方式**：啟動 Python 子行程時若 `aiStorageEnv()` 未回傳 `DATABASE_URL`，應明確將 `env.DATABASE_URL` 刪除（`delete childEnv.DATABASE_URL`）並補寫單元測試於 `devEnv.test.mjs`。
-- **修正優先順序**：P1（Phase 1）
+### Low（10 項）
+
+| 編號 | 問題名稱 | 面向 | 涉及檔案與位置 | 建議改善（優先順序：P3） |
+| --- | --- | --- | --- | --- |
+| **L-01** | 測試檔名與 UI 文案暴露「模組四／五」內部編號，零星雙語標籤遺漏，UI 輸出原始 `$err` | Clean Code | `app/test/module4_recognition_diary_test.dart`, `scan_page.dart:109`, `insights_page.dart:18,37`, `diary_page.dart:113`, `profile_page.dart:205,257` | 改以業務領域命名；`ApiException` 只顯示 `message`；補齊「中文 · English」 |
+| **L-02** | `pgstore.ImportFDAFoods` 逐筆迴圈執行 SQL（~8k–10k round-trips） | 效能 | `api/internal/pgstore/fda_import.go:71-173` | 屬離線 CLI 影響低，未來可改 `pgx.Batch` 加速 |
+| **L-03** | `CreateSession` 每次登入執行過期 Session 清理、錯誤碼命名漂移與 OpenAPI 小落差 | API / DB | `pgstore/auth.go:54-60`, `workbench/errors.go:176` vs `appapi/handler.go:852`, `openapi/openapi.yaml:162,846,930` | 改背景定期清理；統一 `UNAUTHENTICATED`；補齊 OpenAPI 長度約束與說明 |
+| **L-04** | `.github/CODEOWNERS` 仍為佔位帳號；`api/go.mod` 仍為 `github.com/your-org/diet-app/api` | Git / 規範 | `.github/CODEOWNERS:4-15`, `api/go.mod:1` | 替換為實際團隊帳號與模組路徑 |
+| **L-05** | Python `server/rpc.py` 串流佇列無背壓、`TesseractEngine` 改全域變數且預設無逾時、`estimated_grams` 無上限 | 可靠性 | `server/rpc.py:198`, `adapters/ocr/tesseract.py:61-75`, `domain/recognition.py:44,106-114` | `asyncio.Queue(maxsize=64)`；Tesseract 預設 30s 逾時；`estimated_grams` 加上限（如 `10000`） |
+| **L-06** | 死碼與測試殘留檔進版控 | Clean Code / Git | `app/lib/features/diary/data/fake_diary_repository.dart`, `auth_state.dart:31`, `ai/_photos_a.png/clean_0.png` | 清理未用檔案與誤追蹤的測試圖片目錄 |
+| **L-07** | `Makefile` 與 CI 不一致（`npm install` vs `npm ci`、無 `-race`、`TODO`）及 Unix `dev.mjs` 停機孤兒行程 | 依賴 / 開發體驗 | `Makefile:34,45,51,61,95`, `workbench/scripts/dev.mjs:285-296` | 對齊 `npm ci` 與 `-race`；非 Windows 使用 `detached` process group 終止 |
+| **L-08** | 文件與實作漂移（`sqlc`、`README.md` 漏目錄、`workbench/README.md` 過時路徑與「膠囊」描述） | 文件 | `api/CLAUDE.md:23`, `README.md:7-17`, `workbench/README.md:63,96-127`, `server/label.py:34` | 同步更新文件並補上 DB Schema、環境變數總表與部署指南 |
+| **L-09** | `coldstart/validate.go` map 迭代非決定性、`prefill.go` 忽略 JSON 錯誤、重複 `contains`、`research/e4` 直接畫圖 | Clean Code | `coldstart/validate.go:169-174`, `coldstart/prefill.go:191-212`, `workbench/preprocessor.go:156`, `research/experiments/e4_recognition/make_synthetic.py:13` | 改用 slice 迭代、用 `slices.Contains`、E4 合成移入 `dietai.synthetic` |
+| **L-10** | Flutter SSE 未檢查 `event:` 型別且未包裝 `FormatException`；Workbench 測試含 `act(...)` 警告 | 可靠性 / 測試 | `app/lib/core/api/api_client.dart:226-246`, `workbench/src/components/components.test.tsx`, `stage3.test.tsx` | SSE 過濾 `event == 'job'` 並包裝 `FormatException`；修正測試 `act(...)` 警告 |
 
 ---
 
-#### [H-05] Python `undo_renames` 未限制路徑邊界（任意檔案改名風險）且開發模式未防範非 loopback 綁定
-- **嚴重程度**：High（已確認安全風險）
-- **所屬稽核面向**：7. 安全性（Security）
-- **涉及檔案與程式碼位置**：[`ai/src/dietai/devtools/rename_log.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/devtools/rename_log.py#L55-L68)、[`ai/src/dietai/server/__main__.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/server/__main__.py#L144-L149)
-  ```python
-  for row in reversed(rows):
-      old, new = guard_path(row["old"]), guard_path(row["new"])
-      if new.is_file() and not old.exists():
-          new.rename(old)
-  ```
-- **實際問題說明**：(1) `undo_renames` 僅呼叫 `guard_path` 排除 `splits/test`，完全未驗證 CSV 內的 `old` 與 `new` 路徑是否落在該次作業目標資料夾（`log.parent`）之內；(2) `server/__main__.py` 在 `WORKBENCH_DEV_TOOLS=1` 時不檢查 `AI_GRPC_LISTEN` 是否為 loopback（容器預設 `0.0.0.0:50051`），而 `WorkbenchService` 無驗證且可讀寫本機磁碟。
-- **為什麼這是一個問題**：若開發者對外部取得的資料夾執行還原且其中含有惡意 `_rename_log.csv`，`UndoImageNames` 會將主機上任意檔案搬移至其他位置；若誤於容器或區網開啟 `WORKBENCH_DEV_TOOLS=1`，無認證客戶端即可列舉、讀寫與改名任意檔案。
-- **可能造成的影響**：主機檔案遭非預期搬移／破壞，或誤設環境變數時造成無認證遠端檔案系統存取。
-- **建議改善方式**：`undo_renames` 增加 `allowed_root: Path` 參數，強制驗證 `old.resolve().is_relative_to(root)` 與 `new.resolve().is_relative_to(root)`；`server/__main__.py` 在 `dev_tools=True` 且監聽位址非 `127.0.0.1`/`::1`/`localhost` 時拒絕啟動（除非顯式設定覆寫旗標）。
-- **修正優先順序**：P1（Phase 1）
-
----
-
-#### [H-06] Python `evaluation/best_flow.py` `_judge` 將多條碼歧義誤判為 `CORRECT`
-- **嚴重程度**：High（已確認邏輯錯誤）
-- **所屬稽核面向**：2. Clean Code 與程式碼品質 ／ 8. 測試與品質保證
-- **涉及檔案與程式碼位置**：[`ai/src/dietai/evaluation/best_flow.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/evaluation/best_flow.py#L150-L158)
-  ```python
-  def _judge(texts: Sequence[str], truth: str) -> Outcome:
-      """單一方法的判定（同 ``methods.judge_attempt``，由已解出的文字判定）。"""
-      ...
-      if any(_gtin13(t) == _gtin13(truth) for t in texts):
-          return Outcome.CORRECT
-      return Outcome.MISREAD
-  ```
-- **實際問題說明**：`_judge` 使用 `any(...)` 判斷命中，與自身 docstring 所稱「同 `methods.judge_attempt`」以及 [`evaluation/barcode.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/evaluation/barcode.py#L165-L174)（要求 `codes == {_gtin13(truth)}`）完全矛盾。
-- **為什麼這是一個問題**：當某種前處理方法在單張圖上同時解出正確條碼與一個錯誤雜訊條碼時，正規評測判定為 `MISREAD`（歧義），但「找最佳流程」卻將其計為 `CORRECT`。
-- **可能造成的影響**：隱藏誤讀率，直接扭曲工作台「找最佳流程」的貪婪階梯推薦結果與實驗結論。
-- **建議改善方式**：刪除重複實作，直接委派呼叫 `dietai.evaluation.barcode.judge_texts(texts, truth)` 並於 `test_best_flow_eval.py` 補上多條碼歧義案例測試。
-- **修正優先順序**：P1（Phase 1）
-
----
-
-#### [H-07] Python `devtools/background.py` `progress_events` 在 `discard()` 失敗時永久死鎖
-- **嚴重程度**：High（已確認併發死鎖缺陷）
-- **所屬稽核面向**：6. 錯誤處理與系統可靠性
-- **涉及檔案與程式碼位置**：[`ai/src/dietai/devtools/background.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/devtools/background.py#L42-L56)
-  ```python
-  except _Cancelled:
-      discard()
-      events.put(("cancelled", None))
-  except BaseException as exc:
-      discard()
-      events.put(("error", exc))
-  ```
-- **實際問題說明**：背景執行緒在取消或異常時先呼叫 `discard()` 再將終止事件放入 `events` 佇列。若 `discard()` 拋出任何例外（例如 Windows 檔案鎖定導致 `PermissionError`），`events.put(...)` 永遠不會被執行。
-- **為什麼這是一個問題**：前景產生器阻塞在 `events.get()`（無逾時），背景執行緒已意外終止，造成永久死鎖。
-- **可能造成的影響**：`StartE1Run`、`StartBestFlowRun` 等串流 gRPC 呼叫永久卡死，佔住 Go 與 Python 執行緒資源直到重啟。
-- **建議改善方式**：在 `run()` 中以 `try/except Exception` 保護 `discard()`（記錄警告日誌），或透過 `finally` 確保必定送出終止訊號至 `events`。
-- **修正優先順序**：P1（Phase 1）
-
----
-
-#### [H-08] Python `PaddleEngine` 暫存日誌無限成長／OOM 風險與 `json.loads` 協定失步
-- **嚴重程度**：High（已確認可靠性與資源洩漏缺陷）
-- **所屬稽核面向**：6. 錯誤處理與系統可靠性 ／ 10. 效能與資源管理
-- **涉及檔案與程式碼位置**：[`ai/src/dietai/adapters/ocr/paddle.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/adapters/ocr/paddle.py#L107-L146)、[`research/experiments/e2_label/run.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/research/experiments/e2_label/run.py#L61-L68)
-  ```python
-  self._log = tempfile.TemporaryFile()
-  ...
-  msg: dict[str, Any] = json.loads(line)  # 未處理 JSONDecodeError，未呼叫 _discard()
-  ...
-  def _tail(self) -> str:
-      self._log.seek(0)
-      return self._log.read().decode("utf-8", "replace")[-800:]
-  ```
-- **實際問題說明**：(1) 長駐 `paddle_worker.py` 將所有 stdout/stderr 寫入永不截斷的 `TemporaryFile`，`_tail()` 更一次將整個檔案讀入記憶體僅取最後 800 字元；(2) 若子行程輸出任何非 JSON 字行，`json.loads` 拋出 `JSONDecodeError` 卻未呼叫 `_discard()` 重啟子行程，導致後續請求讀到錯位回應；(3) `Popen` 失敗時 `self._log` 未關閉；(4) `e2_label/run.py` 建立引擎於 `try/finally` 之外，驗證失敗退出時未關閉已啟動子行程。
-- **為什麼這是一個問題**：OCR 是長駐服務的關鍵路徑，協定失步會讓後續營養標示讀取拿到**別張圖片的文字**，日誌無限累積則威脅磁碟與記憶體。
-- **可能造成的影響**：資料錯配（串資料）、長駐服務磁碟滿載或 OOM、孤兒 PaddleOCR 子行程殘留。
-- **建議改善方式**：改用固定大小環狀緩衝區執行緒讀取 `stderr=PIPE`（或 `seek` 尾端＋輪替）；`_receive()` 捕獲 `json.JSONDecodeError` 立即 `_discard()` 並拋 `OcrUnavailableError`；`Popen` 失敗時清理 `_log`；`e2_label/run.py` 將引擎建立納入 `try/finally`。
-- **修正優先順序**：P1（Phase 1）
-
----
-
-#### [H-09] React Workbench `parseDoc` 原型屬性查找造成永久當機迴圈，且全站無 `ErrorBoundary`
-- **嚴重程度**：High（已確認缺陷）
-- **所屬稽核面向**：6. 錯誤處理與系統可靠性 ／ 7. 安全性
-- **涉及檔案與程式碼位置**：[`workbench/src/lib/arch/model.ts`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/lib/arch/model.ts#L548-L588)、[`workbench/src/App.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/App.tsx#L30-L137)、[`workbench/src/main.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/main.tsx#L14-L22)
-  ```ts
-  const root = str(raw.root)
-  if (!diagrams[root]) throw new Error('找不到最上層的圖（root）')
-  ```
-- **實際問題說明**：(1) `diagrams[root]` 與 `diagrams[n.child]` 會查找 `Object.prototype`，匯入 `{"version":1,"root":"constructor","diagrams":{}}` 可通過驗證並寫入 `localStorage['wb.arch']`，隨即因 `diagram.nodes` 為 `undefined` 當機，且每次重載都重複通過 `parseDoc` 陷入永久當機迴圈；(2) 全站沒有任何 React `ErrorBoundary` 或 Router `errorElement`，且三段以上未知路徑（如 `/m1/a/b`）會落入 React Router 預設英文 404 畫面。
-- **為什麼這是一個問題**：單一損毀的 JSON 或 `FreeJson` 結構異常就能讓整個 SPA 白屏或永久無法開啟架構圖頁面。
-- **可能造成的影響**：使用者無法透過 UI 復原工作台（須手動清除 `localStorage`）；執行期錯誤直接顯示未本地化的預設英文錯誤頁。
-- **建議改善方式**：`parseDoc` 改用 `Object.hasOwn(diagrams, root)` / `Object.hasOwn(diagrams, n.child)` 並拒絕 `__proto__`/`constructor`/`prototype` 作為圖 ID；於 `App.tsx` 加入中文 `ErrorBoundary` 與 Router `errorElement`（含重試／清除快取選項），並補上 `*` catch-all 路由。
-- **修正優先順序**：P1（Phase 1）
-
----
-
-#### [H-10] React Workbench 測試於 Node.js 24 下全面失敗（125/267）且 `npm audit` 檢出 19 項已知漏洞
-- **嚴重程度**：High（已確認測試失效與套件安全漏洞）
-- **所屬稽核面向**：8. 測試與品質保證 ／ 12. 套件與依賴管理
-- **涉及檔案與程式碼位置**：[`workbench/package.json`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/package.json)、[`workbench/package-lock.json`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/package-lock.json)、[`workbench/src/test/setup.ts`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/test/setup.ts)
-  ```text
-  TypeError: RequestInit: Expected signal ("AbortSignal {}") to be an instance of AbortSignal.
-   ❯ new Request node:internal/deps/undici/undici:12063:34
-   ❯ createClientSideRequest node_modules/react-router/dist/development/chunk-GR4NQCSD.js:5370:10
-  Test Files  11 failed | 9 passed (20)
-       Tests  125 failed | 142 passed (267)
-  npm audit: 19 vulnerabilities (11 moderate, 4 high, 4 critical)
-  ```
-- **實際問題說明**：(1) 本機實測（Node `v24.20.0`）執行 `npm test` 有 125/267 項測試失敗，根因為 `jsdom@26.1.0` 與 Node 24 內建 `undici` 的 `AbortSignal` 跨 realm 不相容，而 `package.json` 未宣告 `engines.node` 且 `setup-dev.ps1:154` 會略過安裝 Node 22；(2) `npm audit` 檢出 19 項漏洞，包含生產依賴 `react-router@7.18.4`（High：GHSA-2rq8-3rm6-2w8f、GHSA-qhgm-jj2j-75wj）與開發依賴 `vite@7.3.7`（Critical：GHSA-p4f5-76q4-ffq7）、`cross-spawn`（Critical：Windows 命令注入）、`tinypool`（Critical）。
-- **為什麼這是一個問題**：開發者在現行 Node 環境無法驗證前端測試，且專案鎖定了具已知高危／嚴重漏洞的前端與建置套件。
-- **可能造成的影響**：本地開發喪失測試護欄；開發機執行 `vite`／測試工具或正式前端面臨已知 CVE 風險。
-- **建議改善方式**：於 `package.json` 宣告 `"engines": { "node": ">=22 <23" }`（或升級測試堆疊並於 `setup.ts` 橋接 `AbortSignal` 以相容 Node 24）；開立專門依賴升級 PR，優先升級 `react-router`（`7.18.8+`）、`vite`（`7.3.8+`）、`cross-spawn` 及 `vitest`/`jsdom`/`typescript-eslint`。
-- **修正優先順序**：P1（Phase 1）
-
----
-
-#### [H-11] Flutter `ColdStartPage` 非同步未捕獲例外凍結介面，且 `BarcodeLookupNotifier` 存在競態覆寫與缺少 `ref.mounted` 防護
-- **嚴重程度**：High（已確認缺陷）
-- **所屬稽核面向**：6. 錯誤處理與系統可靠性
-- **涉及檔案與程式碼位置**：[`app/lib/features/scan/presentation/coldstart_page.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/features/scan/presentation/coldstart_page.dart#L89-L103)、[`app/lib/features/scan/presentation/coldstart_page.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/features/scan/presentation/coldstart_page.dart#L166-L198)、[`app/lib/features/scan/presentation/scan_providers.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/features/scan/presentation/scan_providers.dart#L28-L46)、[`app/lib/features/scan/presentation/scan_page.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/features/scan/presentation/scan_page.dart#L187-L195)
-- **實際問題說明**：(1) `ColdStartPage._previewPrefill()` 與 `_submit()` 皆未以 `try/catch/finally` 包裹 `await`，任何網路或 API 例外都會讓 `_isParsing`/`_isSubmitting` 永遠停在 `true`；(2) `BarcodeLookupNotifier.lookup()` 無請求序號控管、無 `if (!ref.mounted) return;`、無 `try/catch`，且 `ScanPage` 的鍵盤 `onSubmitted` 與清除鈕在載入中並未停用。
-- **為什麼這是一個問題**：一旦串接真實 HTTP API 或網路不穩時，使用者會遭遇畫面永久鎖死、舊查詢結果覆寫新查詢或已清除狀態，或在切換設定時觸發 Riverpod 3 `UnmountedRefException`。
-- **可能造成的影響**：行動端核心掃描與冷啟動流程不可用或顯示錯誤產品營養資訊。
-- **建議改善方式**：為 `_previewPrefill`/`_submit` 補上 `try/catch/finally` 與錯誤提示；`BarcodeLookupNotifier` 加入遞增 `_requestId`、檢查 `ref.mounted` 與 `try/catch`，並於 `isLoading` 時停用 `onSubmitted`。
-- **修正優先順序**：P1（Phase 1）
-
----
-
-#### [H-12] Flutter `BarcodeScannerPage` 在狹窄視窗下 `clamp()` 必然閃退，且相機控制 Future 未處理例外
-- **嚴重程度**：High（已確認閃退缺陷）
-- **所屬稽核面向**：6. 錯誤處理與系統可靠性
-- **涉及檔案與程式碼位置**：[`app/lib/features/scan/presentation/barcode_scanner_page.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/features/scan/presentation/barcode_scanner_page.dart#L82-L115)
-  ```dart
-  final width = _scanWindowWidth.clamp(0.0, constraints.maxWidth - 32);
-  final height = _scanWindowHeight.clamp(0.0, constraints.maxHeight - 120);
-  ...
-  onPressed: _controller.toggleTorch,
-  onPressed: _controller.switchCamera,
-  errorBuilder: (context, error) => _ScannerErrorView(error: error, onRetry: _controller.start),
-  ```
-- **實際問題說明**：Dart 的 `clamp(lower, upper)` 在 `lower > upper` 時會直接拋出 `ArgumentError`。當裝置處於分割視窗、橫向窄視窗或小螢幕導致 `maxHeight < 120` 或 `maxWidth < 32` 時，頁面直接崩潰。此外，`toggleTorch`/`switchCamera`/`start` 皆回傳 `Future<void>` 且在單鏡頭或無閃光燈裝置上會拋出 `MobileScannerException`，直接傳給 `VoidCallback` 會變成未捕獲非同步錯誤。
-- **為什麼這是一個問題**：屬於可重現的執行期崩潰與未處理例外。
-- **可能造成的影響**：使用者在多視窗模式或特定硬體裝置上開啟掃碼器即閃退或報錯。
-- **建議改善方式**：上界改為 `math.max(0.0, constraints.maxWidth - 32)` 與 `math.max(0.0, constraints.maxHeight - 120)`；將三個控制器操作改為 `async` 包裝函式並加上 `try/catch` 與使用者提示。
-- **修正優先順序**：P1（Phase 1）
-
----
-
-#### [H-13] Flutter Release 建置暴露執行期任意 HTTP 端點切換、明文預設值與 debug key 簽署
-- **嚴重程度**：High（已確認安全與發佈風險）
-- **所屬稽核面向**：7. 安全性（Security）
-- **涉及檔案與程式碼位置**：[`app/lib/core/api/api_config.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/core/api/api_config.dart#L5-L26)、[`app/lib/features/profile/presentation/profile_page.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/features/profile/presentation/profile_page.dart#L132-L182)、[`app/android/app/build.gradle.kts`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/android/app/build.gradle.kts#L34-L38)、[`app/android/app/src/debug/AndroidManifest.xml`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/android/app/src/debug/AndroidManifest.xml#L8)
-- **實際問題說明**：(1) `ProfilePage` 的「開發連線設定」未以 `kDebugMode` 隔離，Release 版同樣開放任意 `http://` 位址覆寫；(2) `defaultApiBaseUrl` 預設為明文 `http://10.0.2.2:8080`；(3) Debug manifest 全域設定 `usesCleartextTraffic="true"`（未限定本機網域）；(4) Android `release` buildType 使用 `signingConfigs.getByName("debug")`。
-- **為什麼這是一個問題**：Release 版開放任意明文端點會造成釣魚／中間人流量劫持風險（日後納入帳號與飲食健康個資後危害更高），且 debug 簽署無法上架發佈。
-- **可能造成的影響**：發佈版遭導向惡意伺服器竊取個資或憑證，或因 Android 預設阻擋明文 HTTP 而全線無法連線。
-- **建議改善方式**：以 `kDebugMode` 隔離端點編輯卡片；Release 模式強制驗證 `https://`；Debug 改用 `network_security_config.xml` 僅放行 `10.0.2.2`/`localhost`；導入外部化 `key.properties` 簽署設定。
-- **修正優先順序**：P1（Phase 1）
-
----
-
-### Medium（中嚴重程度 — 16 項）
-
----
-
-#### [M-01] Go `coldstart.Service.UploadImage` 併發上傳競態可能誤刪 MinIO 正式影像，且 `deleteObject` 無逾時
-- **嚴重程度**：Medium（已確認併發缺陷）
-- **所屬稽核面向**：6. 錯誤處理與系統可靠性 ／ 4. 資料庫設計與資料管理
-- **涉及檔案與程式碼位置**：[`api/internal/coldstart/service.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/coldstart/service.go#L170-L232)
-- **實際問題說明**：`ObjectKey` 由確定性 SHA-256 前 16 碼組成；兩個併發上傳同一張圖的請求都在無鎖前置讀取時看到 `!ok`，因此雙方都掛上 `defer s.deleteObject(ctx, img.ObjectKey)`。若請求 1 成功提交而請求 2 交易失敗，請求 2 的 `defer` 會刪掉已被 DB 指向的正式物件；且 `deleteObject` 使用 `context.WithoutCancel(ctx)` 未設 timeout。
-- **為什麼這是一個問題**：併發清理會導致資料庫出現斷鏈影像（資料遺失），無 timeout 則在物件儲存卡頓時洩漏 goroutine。
-- **可能造成的影響**：冷啟動產品照片遺失（404）與伺服器 goroutine 累積。
-- **建議改善方式**：在 `ObjectKey` 加入唯一隨機 nonce/UUID 消除金鑰碰撞，並於 `deleteObject` 加上 `context.WithTimeout(..., 10*time.Second)`。
-- **修正優先順序**：P2（Phase 2）
-
----
-
-#### [M-02] Go `pgstore.itemRepo.DeleteAlias` 非原子 TOCTOU 競態（未與 `ImportFDAFoods` 協調鎖定）
-- **嚴重程度**：Medium（已確認併發缺陷）
-- **所屬稽核面向**：4. 資料庫設計與資料管理
-- **涉及檔案與程式碼位置**：[`api/internal/pgstore/items.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/pgstore/items.go#L310-L342)（對照 `AddAlias` [`items.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/pgstore/items.go#L283)）
-- **實際問題說明**：`DeleteAlias` 在交易外執行 3 次獨立查詢且不鎖定 `foods` 列。若執行期間 `ImportFDAFoods` 取代了該食物並將別名複製到新列，`DeleteAlias` 會刪掉舊列並回傳 200，新版食物仍保留該別名；另未檢查 `RowsAffected() == 0`。
-- **為什麼這是一個問題**：違反刪除操作之原子性與資料一致性。
-- **可能造成的影響**：使用者看到刪除成功，重新查詢後別名依然存在。
-- **建議改善方式**：改於單一交易內執行，對 `KindFood` 先鎖定 `SELECT id FROM foods WHERE id = $1 AND superseded_at IS NULL FOR SHARE`，並驗證 `RowsAffected()`。
-- **修正優先順序**：P2（Phase 2）
-
----
-
-#### [M-03] PostgreSQL 查詢效能瓶頸：`ImportFDAFoods` O(N×M) 無索引掃描、`itemRepo.Search` 關聯子查詢先於 `LIMIT`、缺少 FK 索引
-- **嚴重程度**：Medium（已確認效能／Schema 缺陷）
-- **所屬稽核面向**：4. 資料庫設計與資料管理 ／ 10. 效能與資源管理
-- **涉及檔案與程式碼位置**：[`api/internal/pgstore/fda_import.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/pgstore/fda_import.go#L162-L168)、[`api/internal/pgstore/items.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/pgstore/items.go#L163-L218)、[`db/migrations/000002_coldstart.up.sql`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/db/migrations/000002_coldstart.up.sql#L14-L19)、[`db/migrations/000003_food_catalog.up.sql`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/db/migrations/000003_food_catalog.up.sql#L35-L48)
-- **實際問題說明**：(1) `fda_import.go:165` `WHERE food_id = $2` 未搭配 `COALESCE(product_id, food_id) = $2`，無法命中表達式索引 `food_aliases_item_idx`，每次升版匯入做 2,100+ 次全表掃描；(2) `items.go:163` 因 `COUNT(*) OVER()` 導致兩次 `ARRAY(SELECT ... FROM food_aliases)` 在 `LIMIT` 前對全部符合列計算；(3) `sessions(user_id)`、`food_aliases(food_id)`、`food_aliases(product_id)`、`product_submissions(product_id, created_by)` 缺少索引。
-- **為什麼這是一個問題**：資料量成長後將顯著拉長食藥署匯入持鎖時間與搜尋延遲。
-- **可能造成的影響**：匯入時鎖定表時間過長阻塞查詢；搜尋延遲隨目錄擴大線性惡化。
-- **建議改善方式**：`fda_import.go` 補上 `COALESCE` 條件；`itemRepo.Search` 改用 CTE 先排序、計總數並 `LIMIT` 後再聚合別名；新增 `000005` migration 補齊 FK 索引（後續可評估 `pg_trgm` GIN 索引）。
-- **修正優先順序**：P2（Phase 2）
-
----
-
-#### [M-04] Go `httpmw.Recover` 缺少 Stack Trace、串流中 panic 污染回應，且 `statusRecorder` 覆寫狀態碼
-- **嚴重程度**：Medium（已確認可靠性缺陷）
-- **所屬稽核面向**：6. 錯誤處理與系統可靠性
-- **涉及檔案與程式碼位置**：[`api/internal/platform/httpmw/httpmw.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/platform/httpmw/httpmw.go#L56-L84)
-- **實際問題說明**：`Recover` 僅記錄 `panic` 值而未印出 `debug.Stack()`；且不論標頭是否已送出皆硬寫 500 JSON 本文；`statusRecorder.WriteHeader` 未記錄 `wroteHeader` 而會在重複呼叫時覆蓋 `r.status`。
-- **為什麼這是一個問題**：線上發生 nil pointer panic 時缺乏堆疊難以排錯，SSE 串流途中 panic 則會寫出毀損的回應格式與失真的存取日誌。
-- **可能造成的影響**：大幅增加線上除錯時間並污染串流回應。
-- **建議改善方式**：加上 `string(debug.Stack())`；於 `statusRecorder` 追蹤 `wroteHeader`，僅首次記錄狀態碼，且 `Recover` 僅在尚未送出標頭時寫入 500 JSON。
-- **修正優先順序**：P2（Phase 2）
-
----
-
-#### [M-05] Go 缺少 HTTP 安全標頭，且未設定 `DATABASE_URL` 時部分端點誤回 401 而非 503
-- **嚴重程度**：Medium（已確認安全強化缺口與規格不一致）
-- **所屬稽核面向**：7. 安全性（Security）／ 5. API 與前後端溝通
-- **涉及檔案與程式碼位置**：[`api/internal/platform/httpmw/httpmw.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/platform/httpmw/httpmw.go)、[`api/internal/workbench/coldstart_handler.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/workbench/coldstart_handler.go#L323-L334)、[`api/internal/workbench/auth_handler.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/workbench/auth_handler.go#L63-L73)、[`api/internal/workbench/catalog_handler.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/workbench/catalog_handler.go#L48-L54)
-- **實際問題說明**：(1) 所有回應（包含回傳使用者上傳照片的端點）皆缺 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy`；(2) `DATABASE_URL` 未設時，`Logout`、`/coldstart/*`、`/catalog/*` 先驗 `currentUser` 回 401，使 `h.catalog == nil` 成為死碼並違反規格的 503 行為。
-- **為什麼這是一個問題**：缺少 `nosniff` 增加瀏覽器 MIME sniffing 風險；錯誤狀態碼誤導前端顯示「請重新登入」而非「資料庫未啟用」。
-- **可能造成的影響**：瀏覽器端縱深防禦不足與前端錯誤診斷失準。
-- **建議改善方式**：新增安全標頭中介層；於 `currentUser` 或 handler 開頭先檢查資料庫／服務是否為 nil 並回傳 `503 DB_UNAVAILABLE`，同步於 `openapi/workbench.yaml` `/auth/logout` 補列 503。
-- **修正優先順序**：P2（Phase 3）
-
----
-
-#### [M-06] Go `objstore.MinIO.Get` 與 `fda.parseZipFile` 記憶體讀取無上限
-- **嚴重程度**：Medium（已確認資源管理風險）
-- **所屬稽核面向**：10. 效能與資源管理
-- **涉及檔案與程式碼位置**：[`api/internal/platform/objstore/minio.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/platform/objstore/minio.go#L65-L79)、[`api/internal/product/fda/importer.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/product/fda/importer.go#L167-L196)
-- **實際問題說明**：`MinIO.Get` 直接 `io.ReadAll(obj)` 無大小上限；`fda.parseZipFile` 直接對 ZIP 項目呼叫 `Parse(rc)` 無 `io.LimitReader`。
-- **為什麼這是一個問題**：異常大檔或惡意壓縮炸彈（Zip Bomb）可直接耗盡 Go 行程記憶體。
-- **可能造成的影響**：後端服務或匯入工具 OOM 崩潰。
-- **建議改善方式**：在 `MinIO.Get` 依 `stat.Size` 與 `io.LimitReader` 限制最大讀取量（對齊 `MaxImageBytes`）；於 `parseZipFile` 加上合理上限（如 256 MB）。
-- **修正優先順序**：P2（Phase 3）
-
----
-
-#### [M-07] 容器化與部署安全／可用性缺陷：`ai/Dockerfile` 缺 OCR 依賴且雙 Dockerfile 以 root 執行
-- **嚴重程度**：Medium（已確認部署缺陷）
-- **所屬稽核面向**：12. 套件與依賴管理 ／ 7. 安全性
-- **涉及檔案與程式碼位置**：[`ai/Dockerfile`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/Dockerfile#L1-L11)、[`api/Dockerfile`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/Dockerfile#L8)、[`deploy/docker-compose.yml`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/deploy/docker-compose.yml#L26)、[`deploy/init-ai-reader.sql`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/deploy/init-ai-reader.sql#L15)
-- **實際問題說明**：(1) `ai/Dockerfile` 安裝 `.[vision,llm,analytics,server]`，漏掉 `ocr`、`tesseract-ocr`、`libzbar0` 與 `.venv-paddle`，導致預設 `AI_OCR_ENGINE=paddle:mobile` 在 `make up` 容器中 `ParseLabel` 必定回傳 `OCR_UNAVAILABLE`；(2) `api/Dockerfile` 與 `ai/Dockerfile` 皆以 root 執行且缺 `HEALTHCHECK`；(3) `docker-compose.yml` 的 `migrate/migrate` 未鎖 tag；(4) `init-ai-reader.sql` 更新既有角色時未重申 `NOSUPERUSER NOCREATEDB NOCREATEROLE`。
-- **為什麼這是一個問題**：容器部署後核心功能（標示讀取）開箱即壞，且不符合最小權限與可重現建置原則。
-- **可能造成的影響**：Docker 部署功能殘缺、映像更新漂移與容器逃逸風險擴大。
-- **建議改善方式**：`api/Dockerfile` 改用 `:nonroot`；`ai/Dockerfile` 新增非 root 使用者、補齊系統套件／OCR 選項與 `HEALTHCHECK`；鎖定 `migrate/migrate` 版本號；補齊 `ALTER ROLE` 權限限制。
-- **修正優先順序**：P2（Phase 3）
-
----
-
-#### [M-08] Python `LockedOcr(CachedOcr(...))` 裝飾器順序倒置阻斷快取命中，且 `FileCache` 未處理損毀快取與無容量上限
-- **嚴重程度**：Medium（已確認併發與可靠性缺陷）
-- **所屬稽核面向**：10. 效能與資源管理 ／ 6. 錯誤處理與系統可靠性
-- **涉及檔案與程式碼位置**：[`ai/src/dietai/server/__main__.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/server/__main__.py#L97)、[`ai/src/dietai/server/label.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/server/label.py#L25-L29)、[`ai/src/dietai/adapters/ocr/cache.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/adapters/ocr/cache.py#L59-L68)、[`ai/src/dietai/adapters/cache.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/adapters/cache.py#L11-L38)
-- **實際問題說明**：`LockedOcr` 包在 `CachedOcr` 外層，使快取命中的請求被迫等待執行中的 PaddleOCR（最長 30s），違背 `label.py:26` 的雙執行緒設計註解；`OCR_EXECUTOR` 亦未隨伺服器關閉釋放；`CachedOcr` 讀取損毀 JSON 快取時未捕獲例外直接報 `INTERNAL`；`FileCache` 無容量上限且 Windows 併發 `os.replace` 可能 `PermissionError`。
-- **為什麼這是一個問題**：高併發下快取形同虛設，且單一損毀快取檔會讓該圖永久辨識失敗。
-- **可能造成的影響**：不必要的長延遲、磁碟空間無限消耗與永久單圖錯誤。
-- **建議改善方式**：改為 `CachedOcr(LockedOcr(raw), cache)`（並保護 `hits`/`misses` 執行緒安全）；快取反序列化失敗視為 cache miss 並重建；為 `FileCache` 加入大小上限與 Windows 原子替換重試；伺服器結束時關閉 `OCR_EXECUTOR`。
-- **修正優先順序**：P2（Phase 2）
-
----
-
-#### [M-09] Python `synthetic/variants.py` `item.split` 路徑穿越＋參數上界與串流背壓缺口＋`PostgresCatalog` 無連線池／逾時
-- **嚴重程度**：Medium（已確認安全與資源風險）
-- **所屬稽核面向**：7. 安全性 ／ 10. 效能與資源管理
-- **涉及檔案與程式碼位置**：[`ai/src/dietai/synthetic/variants.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/synthetic/variants.py#L224-L232)、[`ai/src/dietai/preprocess/config.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/preprocess/config.py#L639-L654)、[`ai/src/dietai/synthetic/scenes.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/synthetic/scenes.py#L16-L240)、[`ai/src/dietai/server/rpc.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/server/rpc.py#L182-L209)、[`ai/src/dietai/adapters/db/catalog.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/adapters/db/catalog.py#L118-L126)
-- **實際問題說明**：(1) `variants.py` 未消毒 `item.split` 允許 `../../` 穿越；(2) `LadderConfig`（`locate_gap`、`locate_pad`、`scales`/`angles`/`pipelines` 長度）、`FoodConfig` 與 `synthetic/scenes.py` 缺少上界驗證，可能觸發大陣列 OOM；(3) `rpc.stream` 使用無界 `asyncio.Queue()` 且每次串流起獨立無上限執行緒；(4) `PostgresCatalog` 每次請求新建連線、無連線池與 `connect_timeout`/`statement_timeout`。
-- **為什麼這是一個問題**：異常輸入或慢速客戶端／資料庫卡頓會迅速耗盡 Python 服務記憶體與執行緒。
-- **可能造成的影響**：gRPC 服務 OOM、執行緒耗盡或阻塞。
-- **建議改善方式**：嚴格驗證 `item.split` 與 `resolve().is_relative_to`；補齊所有設定與合成場景上界驗證；`rpc.stream` 設佇列上限與並發上限；`PostgresCatalog` 導入 `psycopg_pool` 與連線／查詢逾時。
-- **修正優先順序**：P2（Phase 2–3）
-
----
-
-#### [M-10] Python 缺少 Lockfile、`write_truth` 併發寫檔競態與 `TesseractEngine` 全域狀態突變
-- **嚴重程度**：Medium（已確認依賴／併發／封裝缺陷）
-- **所屬稽核面向**：12. 套件與依賴管理 ／ 6. 錯誤處理與系統可靠性
-- **涉及檔案與程式碼位置**：[`ai/pyproject.toml`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/pyproject.toml#L10-L44)、[`ai/src/dietai/evaluation/best_flow.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/evaluation/best_flow.py#L194-L202)、[`ai/src/dietai/devtools/rename_by_truth.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/devtools/rename_by_truth.py#L173)、[`ai/src/dietai/adapters/ocr/tesseract.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/adapters/ocr/tesseract.py#L55-L89)
-- **實際問題說明**：(1) `ai/` 無 lockfile 且多項執行期依賴未鎖版本；(2) `write_truth` 使用固定檔名 `.csv.tmp` 且 `set_truth` 無鎖 RMW，併發呼叫會於 Windows 失敗或互蓋真值；(3) `rename_by_truth.py` 檔名衝突檢查區分大小寫（Windows 大小寫不敏感會相撞）；(4) `TesseractEngine` 直接修改全域 `pytesseract.pytesseract.tesseract_cmd`，且 `tessdata` 路徑僅擋空白未擋引號／跳脫字元、`timeout` 未驗證有限非負。
-- **為什麼這是一個問題**：降低環境可重現性、並發可靠性與多實例安全性。
-- **可能造成的影響**：不同機器建置結果漂移、真值資料遺失、Windows 改名失敗。
-- **建議改善方式**：導入 `uv.lock` 或 `pip-compile` 鎖定全量依賴；`write_truth` 改用 `tempfile.NamedTemporaryFile`＋目錄鎖；`rename_by_truth` 改採 `.lower()` 比對；修正 `TesseractEngine` 參數驗證並避免跨實例污染全域變數。
-- **修正優先順序**：P2（Phase 2–3）
-
----
-
-#### [M-11] React Workbench 資源與狀態缺陷：`useStream` timer 未清理、`BestFlow` 上傳快取永不失效且無 `AbortSignal`、`flowPresets.edits` 未驗證
-- **嚴重程度**：Medium（已確認缺陷）
-- **所屬稽核面向**：6. 錯誤處理與系統可靠性 ／ 10. 效能與資源管理
-- **涉及檔案與程式碼位置**：[`workbench/src/hooks/useStream.ts`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/hooks/useStream.ts#L31-L40)、[`workbench/src/pages/results/bestflow/items.ts`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/results/bestflow/items.ts#L69-L83)、[`workbench/src/lib/flowPresets.ts`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/lib/flowPresets.ts#L62-L75)
-- **實際問題說明**：(1) `useStream` 的 `flush()` 與 `cancel()` 皆未呼叫 `clearTimeout(timer.current)`，殘留計時器可能覆寫新執行的狀態；(2) `BestFlow` 的 `useUploads()` 以 `useRef(new Map())` 永久快取上傳 Promise，移除項目不清除、Python 重啟後 `IMAGE_NOT_FOUND` 不失效、亦未傳入 `AbortSignal`；(3) `flowPresets.loadStored()` 未以 `isPreset` 驗證 `edits` 物件。
-- **為什麼這是一個問題**：造成記憶體殘留、Python 重啟後「找最佳流程」重試永遠失敗、以及損毀 `localStorage` 導致畫面當機。
-- **可能造成的影響**：操作中斷後無法復原、必須重整瀏覽器並流失尚未提交的選圖狀態。
-- **建議改善方式**：`useStream` 統一呼叫 `clearTimeout`；`useUploads` 改用 React Query（掛載 `BASE_KEY`）或暴露清除／失效 API 並傳遞 `AbortSignal`；對 `edits` 逐項套用 `isPreset` 驗證。
-- **修正優先順序**：P2（Phase 2）
-
----
-
-#### [M-12] React Workbench 互動與防護缺陷：`FolderPicker` 鍵盤可選鎖定測試集、`ImageSourcePanel` 假拖曳區、無障礙表格列與 `<MainView>` 漏 `scroll`
-- **嚴重程度**：Medium（已確認 UX／安全防呆／無障礙缺陷）
-- **所屬稽核面向**：6. 錯誤處理與系統可靠性 ／ 2. Clean Code
-- **涉及檔案與程式碼位置**：[`workbench/src/components/FolderPicker.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/components/FolderPicker.tsx#L368-L373)、[`workbench/src/components/ImageSourcePanel.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/components/ImageSourcePanel.tsx#L65-L86)、[`workbench/src/pages/CatalogPage.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/CatalogPage.tsx#L153-L160)、[`workbench/src/pages/multi/FolderMode.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/multi/FolderMode.tsx#L268-L277)、[`workbench/src/pages/results/E1Results.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/results/E1Results.tsx#L665-L674)、[`workbench/src/pages/results/AdaptiveResults.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/results/AdaptiveResults.tsx#L326)、[`workbench/src/pages/tools/NamingPage.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/tools/NamingPage.tsx#L320)
-- **實際問題說明**：(1) `FolderPicker` 滑鼠點擊會擋下 `f.locked`（測試集），但鍵盤 `ArrowDown`/`ArrowUp` 卻能選取並啟用確認按鈕；(2) `ImageSourcePanel` 標示「選擇或拖曳 JPG／PNG」卻未實作 `onDragOver`/`onDrop`，拖入圖片會直接導致瀏覽器跳離工作台；(3) 三張主資料表的 `<tr onClick>` 缺少 `tabIndex` 與鍵盤事件；(4) `AdaptiveResults` 與 `NamingPage` 的 `<MainView>` 漏加 `scroll`，長表格會將工具列捲出視窗。
-- **為什麼這是一個問題**：破壞前端測試集防護一致體驗、造成意外跳頁與鍵盤操作不可用。
-- **可能造成的影響**：操作中斷、版面錯位與無障礙不合規。
-- **建議改善方式**：`FolderList` 鍵盤移動時跳過或停用確認 `locked` 資料夾；為 `ImageSourcePanel` 補上拖曳處理；為表格列改用 `<button>` 或 `tabIndex={0}`＋`onKeyDown`；補齊 `<MainView scroll>`。
-- **修正優先順序**：P2（Phase 2–4）
-
----
-
-#### [M-13] React Workbench 過大元件、`FreeJson` 14 處無驗證強制轉型、缺 E2E 覆蓋與 `HydrateFallback`
-- **嚴重程度**：Medium（已確認維護性與測試缺口）
-- **所屬稽核面向**：2. Clean Code ／ 5. API 與前後端溝通 ／ 8. 測試與品質保證
-- **涉及檔案與程式碼位置**：[`workbench/src/pages/multi/SweepMode.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/multi/SweepMode.tsx)（1,130 行）、[`workbench/src/pages/arch/Inspector.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/arch/Inspector.tsx)（771 行）、[`workbench/src/pages/results/bestflow/ResultStep.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/results/bestflow/ResultStep.tsx)（745 行）、[`workbench/src/App.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/App.tsx#L31-L121)、`workbench/e2e/`
-- **實際問題說明**：多個頁面與檢視器超過 600–1,130 行；7 個檔案共 14 處將 `FreeJson` 以 `as unknown as` 強轉型且無執行期防禦；懶載入路由缺 `HydrateFallback` 造成所有頁面測試輸出警告；`/m3/catalog` 與 `/m1/results/adaptive` 缺少 `workbench/CLAUDE.md` 規定的 Playwright E2E 冒煙測試。
-- **為什麼這是一個問題**：大檔難以維護、後端欄位微調不會觸發編譯錯誤而於執行期爆錯、新頁面缺乏端到端回歸護欄。
-- **可能造成的影響**：長期維護與重構風險升高。
-- **建議改善方式**：逐步拆分 `SweepMode`（依 target 拆分）與 `Inspector`；將穩定回傳結構升格至 `openapi/workbench.yaml`（或加入輕量 runtime guard）；補齊 `HydrateFallback` 與兩支 E2E 冒煙測試。
-- **修正優先順序**：P2（Phase 2–3）
-
----
-
-#### [M-14] Flutter 依賴鎖定不當（`material_ui: any`、SDK 約束不一致）與 `ApiConfig`/`ApiClient` 邊界缺陷
-- **嚴重程度**：Medium（已確認依賴與可靠度缺陷）
-- **所屬稽核面向**：12. 套件與依賴管理 ／ 6. 錯誤處理與系統可靠性
-- **涉及檔案與程式碼位置**：[`app/pubspec.yaml`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/pubspec.yaml#L21-L40)、[`app/lib/core/api/api_config.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/core/api/api_config.dart#L20-L26)、[`app/lib/core/api/api_client.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/core/api/api_client.dart#L13-L74)
-- **實際問題說明**：(1) `pubspec.yaml:40` 寫成 `material_ui: any`，且 `sdk: ^3.11.0` 與 lock 的 `dart >=3.13.0`／`flutter >=3.47.0` 脫節；(2) `isValidApiBaseUrl` 允許 query/fragment/userinfo，搭配 `Uri.parse('$baseUrl$normalizedPath')` 字串拼接會破壞路徑；(3) `ApiClient.getText` 未捕獲 `utf8.decode` 的 `FormatException`，網路錯誤直接暴露原始 `e.toString()` 給終端使用者，且未提供 `close()` 釋放內部預設 `http.Client`。
-- **為什麼這是一個問題**：`any` 可能在下次升級引入破壞性更新；非預期網路或 Captive Portal 回應會讓 `healthCheckProvider` 崩潰並洩漏底層 socket 例外。
-- **可能造成的影響**：建置不穩定、App 錯誤體驗不佳與 HTTP 連線洩漏。
-- **建議改善方式**：鎖定 `material_ui: ^1.14.0` 並對齊 `environment` 約束；嚴格過濾 URL query/fragment/userinfo 並以 `Uri` 路徑組裝；包裝 `utf8.decode` 與網路錯誤訊息，並實作 `ApiClient.close()`。
-- **修正優先順序**：P2（Phase 2–3）
-
----
-
-#### [M-15] Flutter 架構分層耦合、死控制項、API 解析寬鬆與表單驗證規格落差
-- **嚴重程度**：Medium（已確認架構／規格／清潔度缺陷）
-- **所屬稽核面向**：1. 專案結構與架構設計 ／ 3. SOLID ／ 5. API 與前後端溝通
-- **涉及檔案與程式碼位置**：[`app/lib/features/scan/presentation/coldstart_page.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/features/scan/presentation/coldstart_page.dart#L4-L24)、[`app/lib/features/diary/presentation/diary_page.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/features/diary/presentation/diary_page.dart#L4)、[`app/lib/features/insights/presentation/insights_page.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/features/insights/presentation/insights_page.dart#L4)、[`app/lib/features/profile/presentation/profile_page.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/features/profile/presentation/profile_page.dart#L6)、[`app/lib/features/scan/data/http_product_repository.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/features/scan/data/http_product_repository.dart#L55-L108)
-- **實際問題說明**：(1) 四個 feature 的 presentation 層直接匯入具體 `data/fake_*_repository.dart`（違反 DIP）；(2) `ColdStartPage` 宣告了未使用的 `_servingsPerPackageController` 與 `_netContentController`；(3) `ColdStartPage` 接受 `serving_size=0` 與無上限位數、未驗證 GTIN，與 Go `coldstart/validate.go` 規則不符；(4) `parseProductJson` 允許必填字串為空字串且未將 `content_unit` 解析為嚴格列舉（非 `ml` 一律靜默當 `g`）。
-- **為什麼這是一個問題**：抽換真實 API 時須改動所有畫面檔，且前後端驗證與單位處理不一致會導致大量 400 或錯誤顯示。
-- **可能造成的影響**：行動端串接後端階段的重工成本與單位顯示錯誤風險。
-- **建議改善方式**：將 Provider 抽至 `presentation/*_providers.dart`（或 DI 檔）解除 UI 對 `fake_*` 的直接依賴；移除或實作兩個未綁定欄位；將 `content_unit` 改為 `enum` 並對齊後端數值上下限。
-- **修正優先順序**：P2（Phase 2）
-
----
-
-#### [M-16] 意外提交至 Git 的二進位測試產物（`ai/_photos_a.png/clean_0.png`）
-- **嚴重程度**：Medium（已確認版本控制汙染）
-- **所屬稽核面向**：9. Git 與版本控制
-- **涉及檔案與程式碼位置**：[`ai/_photos_a.png/clean_0.png`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/_photos_a.png/clean_0.png)（commit `1df46d10`，27,179 bytes）
-- **實際問題說明**：修補路徑清理測試時產生的暫存影像與資料夾被意外 `git add` 提交並留在 `ai/` 根目錄下，無任何程式碼引用。
-- **為什麼這是一個問題**：汙染服務根目錄與 Git 儲存庫。
-- **可能造成的影響**：混淆新進成員並增加儲存庫雜訊。
-- **建議改善方式**：於 Phase 2 執行 `git rm ai/_photos_a.png/clean_0.png` 移除。
-- **修正優先順序**：P2（Phase 2）
-
----
-
-### Low（低嚴重程度 — 10 項）
-
----
-
-#### [L-01] Git 本機分支囤積（47 條已合併舊分支）與 `.github/CODEOWNERS` 佔位帳號
-- **嚴重程度**：Low
-- **所屬稽核面向**：9. Git 與版本控制 ／ 11. 文件與開發規範
-- **涉及檔案與程式碼位置**：[`.github/CODEOWNERS`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/.github/CODEOWNERS#L4-L15)、本機 Git 分支表（49 條分支中 47 條已合併、1 條未合併 `docs/m2-task-draft`）
-- **實際問題說明**：`CODEOWNERS` 仍寫 `@member-a`～`@member-d`，且本地留存大量已合併短命分支。
-- **為什麼這是一個問題**：無法自動觸發跨服務審查指派；過多陳舊分支易導致切錯分支。
-- **可能造成的影響**：規格／migration PR 漏審風險上升。
-- **建議改善方式**：替換為實際團隊 GitHub 帳號；定期清理已合併本機分支並確認 `docs/m2-task-draft` 是否廢棄。
-- **修正優先順序**：P3（Phase 4）
-
----
-
-#### [L-02] Go 契約與可靠性微調：`appapi` 5xx 缺 `request_id`、SSE 中途錯誤未記日誌、`wbuser` 無換行 stdin 失敗、`pgxpool` 預設設定
-- **嚴重程度**：Low
-- **所屬稽核面向**：5. API 與前後端溝通 ／ 6. 錯誤處理與系統可靠性
-- **涉及檔案與程式碼位置**：[`api/internal/appapi/handler.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/appapi/handler.go#L195-L201)、[`api/internal/workbench/stream.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/workbench/stream.go#L296-L312)、[`api/cmd/wbuser/main.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/cmd/wbuser/main.go#L81-L84)、[`api/internal/pgstore/pgstore.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/pgstore/pgstore.go#L24)、[`api/go.mod`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/go.mod#L1)
-- **實際問題說明**：`appapi` 5xx 回應未帶 `request_id`；SSE 中途失敗未記 slog 且未防換行字元；`wbuser` 透過 pipe 輸入無尾隨 `\n` 密碼時會因 `io.EOF` 報錯；`pgxpool` 未顯式調校連線上限；`go.mod` 仍用佔位模組路徑 `github.com/your-org/diet-app/api`。
-- **為什麼這是一個問題**：影響維運可追蹤性、CLI 腳本化與高併發連線控管。
-- **可能造成的影響**：線上除錯不便與極端情境下 CLI 失敗。
-- **建議改善方式**：於 `appapi` 5xx 補上 `request_id`；SSE 中途錯誤記 `slog.ErrorContext` 並確保單行 JSON；`wbuser` 允許 `io.EOF` 且 `len(line) > 0`；顯式設定 `pgxpool.Config`；確認正式 org 名稱後調整 module path。
-- **修正優先順序**：P3（Phase 3–4）
-
----
-
-#### [L-03] Go 與 Python 局部 DRY 重複、錯誤包裝不一致與大型檔案拆分
-- **嚴重程度**：Low
-- **所屬稽核面向**：2. Clean Code 與程式碼品質
-- **涉及檔案與程式碼位置**：[`api/internal/product/item.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/product/item.go#L123-L218)、[`api/internal/product/fda/parse.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/product/fda/parse.go#L487-L504)、[`api/internal/pgstore/coldstart.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/pgstore/coldstart.go#L129-L135)、[`api/internal/coldstart/prefill.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/coldstart/prefill.go#L175-L235)、[`ai/src/dietai/preprocess/config.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/preprocess/config.py)（1,431 行）
-- **實際問題說明**：多處小型工具函式重複（`decimalGreaterThan100`/`deref`/`uuidPattern`/`_ms_since`/`_by_level`/`_natural_key`/`pct()`）；`pgstore/coldstart.go` 與 `auth.go` 未用 `fmt.Errorf("...: %w", err)` 包裝驅動錯誤；`coldstart/prefill.go` `dropPrefill` 在迴圈內重複 JSON marshal/unmarshal；Python `devtools/*_eval.py` 使用中文 dict 鍵並跨模組匯入私有 `_` 函式。
-- **為什麼這是一個問題**：增加修改同步成本與閱讀負擔。
-- **可能造成的影響**：長期維護摩擦與細微行為分歧（例如 `uuidPattern` 大小寫不一致、`pgstore/items.go` Unicode `lower()` 與 Go ASCII `NormalizeAlias` 差異）。
-- **建議改善方式**：抽離共用小工具、統一錯誤包裝、在既有修改時順勢拆分超大設定模組。
-- **修正優先順序**：P3（Phase 4）
-
----
-
-#### [L-04] Python 驗證規則歸屬模糊、生產碼含 `assert`、`TestSplitHashes` 持鎖掃碟與內部細節外露
-- **嚴重程度**：Low
-- **所屬稽核面向**：6. 錯誤處理與系統可靠性 ／ 10. 效能與資源管理
-- **涉及檔案與程式碼位置**：[`ai/src/dietai/label_parsing/validation.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/label_parsing/validation.py#L53-L60)、[`ai/src/dietai/devtools/split_guard.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/devtools/split_guard.py#L66-L92)、[`ai/src/dietai/server/rpc.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/server/rpc.py#L92)、[`ai/src/dietai/adapters/ocr/paddle.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/adapters/ocr/paddle.py#L173-L192)、[`ai/src/dietai/domain/nutrition_label.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/domain/nutrition_label.py#L6-L27)
-- **實際問題說明**：(1) `validate()` 對 `per_serving` 與 `per_100g` 產出同名 `rule` 字串，呼叫端無從分辨是哪一欄失敗；(2) `paddle.py`/`app.py`/`workbench.py` 存在生產期 `assert`（`-O` 模式下會失效）；(3) `TestSplitHashes.check()` 每次上傳持鎖遞迴 `os.walk`；(4) `rpc.py:92` 與 `workbench.py:114` 直接回傳原始例外字串；(5) `NutritionLabel` 未設 `frozen=True, extra="forbid"`。
-- **為什麼這是一個問題**：影響除錯清晰度、上傳延遲與安全衛生。
-- **可能造成的影響**：標示檢查提示不清；大型資料集上傳變慢；非預期例外字串外露。
-- **建議改善方式**：將生產 `assert` 改為顯式檢查；`TestSplitHashes` 改為定期或 mtime 增量刷新；非 dev 模式隱藏原始例外細節；`NutritionLabel` 補齊 `ConfigDict(frozen=True, extra="forbid")`。
-- **修正優先順序**：P3（Phase 4）
-
----
-
-#### [L-05] React 19 純度違規與本地安全／效能細節（`useLastDefined`、`ServiceStatus` 輪詢、隱藏 `<StaticDiagram>` 與 CSV 公式注入）
-- **嚴重程度**：Low
-- **所屬稽核面向**：10. 效能與資源管理 ／ 7. 安全性 ／ 2. Clean Code
-- **涉及檔案與程式碼位置**：[`workbench/src/hooks/useLastDefined.ts`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/hooks/useLastDefined.ts#L4-L8)、[`workbench/src/pages/results/bestflow/items.ts`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/results/bestflow/items.ts#L47-L57)、[`workbench/src/components/layout/AppShell.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/components/layout/AppShell.tsx#L127)、[`workbench/src/pages/arch/ArchEditorPage.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/arch/ArchEditorPage.tsx#L155-L450)、[`workbench/src/pages/multi/FolderMode.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/multi/FolderMode.tsx#L120-L157)、[`workbench/scripts/dev.mjs`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/scripts/dev.mjs#L23-L264)
-- **實際問題說明**：`useLastDefined` 於 render 階段直接寫入 `ref.current`；`useItems` 在狀態更新器內執行 `URL.revokeObjectURL`；`ServiceStatus` 每 15 秒拉取完整 `config-schemas`；編輯架構圖時隱藏匯出用 `<StaticDiagram>` 每幀重算連線；`FolderMode` 匯出 CSV 未防範 `=+-@` 公式注入且 `events` 篩選缺 `useMemo`；`dev.mjs` 未驗證 `API_PORT`/`WEB_PORT` 為純數字即傳入 Windows `cmd /c start`。
-- **為什麼這是一個問題**：違反 React 19 並發渲染純度，造成不必要的 CPU／網路開銷與小幅本地安全風險。
-- **可能造成的影響**：StrictMode 副作用異常、編輯器拖曳掉幀、Excel 開啟匯出 CSV 觸發公式。
-- **建議改善方式**：改用 `useEffect` 更新 ref 與釋放 ObjectURL；健康檢查改打 `/healthz` 或共用 `config-schemas` 快取；按需掛載匯出用 SVG；驗證 port 為 `/^\d+$/`；CSV 欄位開頭含公式字元時補前置單引號。
-- **修正優先順序**：P3（Phase 4）
-
----
-
-#### [L-06] Workbench 邊界瑕疵：`ArchEditorPage` 未編碼 URL 參數、`ProblemPanel` 核取框殘留、登出失敗靜默、樣式規範微偏離
-- **嚴重程度**：Low
-- **所屬稽核面向**：2. Clean Code ／ 6. 錯誤處理與系統可靠性
-- **涉及檔案與程式碼位置**：[`workbench/src/pages/arch/ArchEditorPage.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/arch/ArchEditorPage.tsx#L155)、[`workbench/src/pages/SubmissionPage.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/SubmissionPage.tsx#L552)、[`workbench/src/components/layout/AppShell.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/components/layout/AppShell.tsx#L172)、[`workbench/src/pages/HomePage.tsx`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/workbench/src/pages/HomePage.tsx#L77)
-- **實際問題說明**：`ArchEditorPage.done()` 未對 `diagram.id` 執行 `encodeURIComponent` 且 `setTimeout` 未於卸載清理；`SubmissionPage` 連續出現兩次 422 時 `accepted` 勾選狀態未重置；`UserMenu` 登出錯誤靜默吞掉；`HomePage` 仍寫死 `"模組一"`；少數元件使用 `rounded-full` 偏離 `workbench/CLAUDE.md` 圓角規範。
-- **為什麼這是一個問題**：特定邊界操作下會出現非預期 UI 狀態或無聲失敗。
-- **可能造成的影響**：輕微使用體驗與規範一致性問題。
-- **建議改善方式**：補上 `encodeURIComponent`、於 `problem` 變更時重置 `accepted`、顯示登出錯誤提示、更新 `HomePage` 文案。
-- **修正優先順序**：P3（Phase 4）
-
----
-
-#### [L-07] Flutter 測試覆蓋不足、缺少值相等性、跨模組多餘匯入、`cupertino_icons` 未使用與 `analysis_options` 嚴格度
-- **嚴重程度**：Low
-- **所屬稽核面向**：8. 測試與品質保證 ／ 2. Clean Code ／ 12. 套件與依賴管理
-- **涉及檔案與程式碼位置**：[`app/analysis_options.yaml`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/analysis_options.yaml)、[`app/pubspec.yaml`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/pubspec.yaml#L35)、[`app/lib/features/profile/presentation/profile_page.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/features/profile/presentation/profile_page.dart#L5)、[`app/lib/features/scan/presentation/coldstart_page.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/features/scan/presentation/coldstart_page.dart#L239-L242)、`app/test/`
-- **實際問題說明**：(1) `analysis_options.yaml` 未啟用 `strict-casts`/`strict-inference`/`unawaited_futures`（若啟用即可在編譯期抓出 H-11/H-12）；(2) `cupertino_icons` 未使用；(3) `ProfilePage` 多餘匯入 `scan_providers.dart`；(4) Domain 模型與 State 未實作 `==`/`hashCode`；(5) `ColdStartPage` 送審成功卡片插在清單最頂端但未自動捲動或跳 SnackBar；(6) `BarcodeScannerPage`／`BarcodeLookupNotifier`／`ApiClient` 錯誤邊界缺乏測試。
-- **為什麼這是一個問題**：降低重構安全性、增加不必要重建與測試盲點。
-- **可能造成的影響**：日後擴充行動端功能時較難防範回歸錯誤。
-- **建議改善方式**：開啟 Dart 嚴格模式與 `unawaited_futures`；移除未使用的 `cupertino_icons`；補齊核心單元／元件測試；為送審成功加上捲動或 SnackBar 回饋。
-- **修正優先順序**：P3（Phase 3–4）
-
----
-
-#### [L-08] PowerShell 安裝腳本與研究腳本細微缺陷
-- **嚴重程度**：Low
-- **所屬稽核面向**：6. 錯誤處理與系統可靠性
-- **涉及檔案與程式碼位置**：[`scripts/setup-dev.ps1`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/scripts/setup-dev.ps1#L59-L64)、[`scripts/install-codebase-memory.ps1`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/scripts/install-codebase-memory.ps1#L64-L67)、[`research/experiments/e1_barcode/make_variants.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/research/experiments/e1_barcode/make_variants.py#L70)、[`research/experiments/e3_invoice_qr/make_synthetic.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/research/experiments/e3_invoice_qr/make_synthetic.py#L50)、[`ai/src/dietai/evaluation/barcode.py`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/ai/src/dietai/evaluation/barcode.py#L899-L903)
-- **實際問題說明**：(1) 全新 Windows 使用者若尚未建立 User `Path` 環境變數，`Add-UserPath` 呼叫 `$user.TrimEnd(';')` 會拋出 null 參考例外；(2) `Invoke-WebRequest` 下載中斷未清理 `.download` 暫存檔；(3) 兩支研究腳本 `manifest.open()` 未使用 `with` 關閉檔案；(4) `_git_info` 呼叫 `subprocess.run(["git", ...])` 無 timeout；(5) `ai/pyproject.toml` mypy 清單漏列 `e2_label` 與 `e3_invoice_qr`。
-- **為什麼這是一個問題**：影響新成員一鍵安裝成功率與腳本健壯性。
-- **可能造成的影響**：首次環境建置失敗或檔案控制代碼外洩。
-- **建議改善方式**：處理 `$user` 為空情境、加 `try/finally` 清理暫存檔、補 `with` 與 `timeout=10`、將 `e2_label`/`e3_invoice_qr` 納入 mypy。
-- **修正優先順序**：P3（Phase 4）
-
----
-
-#### [L-09] 文件與組態漂移（`sqlc` 殘留、`Makefile` 漏 `app/`、`app/README.md` 範本、佔位 Android ID）
-- **嚴重程度**：Low
-- **所屬稽核面向**：11. 文件與開發規範
-- **涉及檔案與程式碼位置**：[`api/CLAUDE.md`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/CLAUDE.md#L25)、[`Makefile`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/Makefile#L48-L95)、[`app/README.md`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/README.md)、[`app/android/app/build.gradle.kts`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/android/app/build.gradle.kts#L10-L24)
-- **實際問題說明**：`api/CLAUDE.md` 與 `Makefile` 仍引用未實際使用的 `sqlc`；`Makefile` `test`/`lint` 漏掉 `app/`；`app/README.md` 未更新；Android `applicationId` 仍為 `tw.edu.yourschool.diet_app`。
-- **為什麼這是一個問題**：文件與實作不一致容易誤導新組員與 AI 工具。
-- **可能造成的影響**：新人上手困惑與本地檢查漏跑 Flutter 測試。
-- **建議改善方式**：同步清理過時敘述，於 `Makefile` 補上 `test-app`/`lint-app`（若本機有 Flutter 時可執行），補寫 `app/README.md`。
-- **修正優先順序**：P3（Phase 4）
-
----
-
-#### [L-10] Migration 測試與 `cmd/wbuser` 測試缺口
-- **嚴重程度**：Low
-- **所屬稽核面向**：8. 測試與品質保證 ／ 4. 資料庫設計與資料管理
-- **涉及檔案與程式碼位置**：[`api/cmd/wbuser/main.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/cmd/wbuser/main.go)、[`db/migrations/000001_init.down.sql`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/db/migrations/000001_init.down.sql)、[`db/migrations/000002_coldstart.down.sql`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/db/migrations/000002_coldstart.down.sql)
-- **實際問題說明**：`cmd/wbuser` 覆蓋率 0.0%（無測試檔）；`000001` 與 `000002` 的 `.down.sql` 未納入 CI 回滾驗證（僅測了 `000003` 與 `000004`）。
-- **為什麼這是一個問題**：帳號管理工具與早期 migration 回滾路徑缺乏自動化保證。
-- **可能造成的影響**：未來修改帳號流程或需回滾資料庫時存在潛在失敗風險。
-- **建議改善方式**：為 `cmd/wbuser` 補上單元測試（含無換行 stdin），並於 `pgstore` 測試全套 `up → down → up` 往復驗證。
-- **修正優先順序**：P3（Phase 3）
-
----
-
-### Info（建議性改善 — 4 項）
-
----
-
-#### [I-01] Flutter `IndexedStack` 啟動即建構四分頁（未來接真實 API 之效能預警）
-- **嚴重程度**：Info
-- **所屬稽核面向**：10. 效能與資源管理
-- **涉及檔案與程式碼位置**：[`app/lib/app.dart`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/lib/app.dart#L51)
-- **實際問題說明**：目前四個分頁使用假資料無影響，但日後接上真實 API 後，App 一啟動就會對尚未點開的分頁同時發出 4 個請求。
-- **為什麼這是一個問題**：提前規畫可避免上線後首頁冷啟動併發尖峰。
-- **可能造成的影響**：不必要的行動網路流量與後端負載。
-- **建議改善方式**：改為首次切換分頁時延遲載入，並將 `DiaryPage` 改為 `ListView.builder`。
-- **修正優先順序**：P4（Phase 4）
-
----
-
-#### [I-02] Go 正式與開發邊界解耦：`Preprocessor` 遷移與未註冊 `InfoService` 清理
-- **嚴重程度**：Info
-- **所屬稽核面向**：1. 專案結構與架構設計
-- **涉及檔案與程式碼位置**：[`api/internal/workbench/preprocessor.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/workbench/preprocessor.go)、[`proto/dietai/v1/health.proto`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/proto/dietai/v1/health.proto)
-- **實際問題說明**：正式冷啟動依賴 `workbench.NewPreprocessor`；`InfoService` proto 已產生程式碼但 Go/Python 兩端皆未實作或註冊。
-- **為什麼這是一個問題**：長期會模糊正式 API 與開發工具套件的職責界線。
-- **可能造成的影響**：閱讀與打包邊界較不直覺。
-- **建議改善方式**：未來可將 `Preprocessor` 移至 `internal/platform/aiclient` 或 `internal/coldstart` 轉接層，並決定實作或移除 `health.proto`。
-- **修正優先順序**：P4（Phase 4）
-
----
-
-#### [I-03] 跨服務規格預先對齊：發票 QR Raw Bytes、APP OpenAPI Codegen 與雙語標籤細節
-- **嚴重程度**：Info
-- **所屬稽核面向**：5. API 與前後端溝通 ／ 11. 文件與開發規範
-- **涉及檔案與程式碼位置**：[`app/CLAUDE.md`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/app/CLAUDE.md#L30)、[`openapi/openapi.yaml`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/openapi/openapi.yaml#L222-L233)
-- **實際問題說明**：`app/CLAUDE.md` 要求電子發票 QR 以 raw bytes 傳後端，但 `openapi.yaml` 目前定義為 `string`；另 APP 尚未引入 `openapi-generator`（`Makefile:95` TODO），且少數 badge 標籤僅有中文未附英文。
-- **為什麼這是一個問題**：在啟動 Phase 3 電子發票或擴大 APP API 前對齊，可避免重複重構。
-- **可能造成的影響**：未來開發電子發票功能時需額外調整契約。
-- **建議改善方式**：啟動發票實作前先由人修訂 `openapi.yaml`；待 APP 端點增多時再評估啟用 `openapi-generator`（目前僅 2 個端點，手寫 DTO 屬合理權衡）。
-- **修正優先順序**：P4（Phase 4）
-
----
-
-#### [I-04] 工作台團隊權限模型與線上維運文件規劃
-- **嚴重程度**：Info
-- **所屬稽核面向**：7. 安全性 ／ 11. 文件與開發規範
-- **涉及檔案與程式碼位置**：[`api/internal/workbench/coldstart_handler.go`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/api/internal/workbench/coldstart_handler.go)、[`docs/adr/0003-workbench-react-go.md`](file:///c:/Users/gino9/OneDrive/Desktop/diet-app/docs/adr/0003-workbench-react-go.md#L63)
-- **實際問題說明**：目前任一已登入組員皆可審核／確認自己或他人的冷啟動草稿及刪除手動別名；正式部署、HTTPS/HSTS、DB 備份還原與監控告警文件尚未補齊。
-- **為什麼這是一個問題**：小團隊內部協作階段合理，但進入產品化或多角色外部營運前須明文化權限邊界與維運手冊。
-- **可能造成的影響**：對外營運前若未補齊，將增加維運風險與資料誤操作機率。
-- **建議改善方式**：於產品化前建立 `docs/deployment.md`（含反向代理 TLS、安全標頭、`pg_dump` 排程、演練流程）並評估是否需要審核者角色分離。
-- **修正優先順序**：P4（Phase 4）
+### Info（4 項）
+1. **Workbench CSV 匯出公式前綴**（`workbench/src/pages/multi/FolderMode.tsx:107`）：本機開發工具風險低，若檔名以 `=,+,-,@` 開頭且匯出給外部 Excel 開啟，可考慮加上前導單引號。
+2. **Python `CachedVlmClient` / `CachedOcr` 並發 cache miss**：同一張新圖同時進入兩請求會重複呼叫一次外部 VLM，可依實際計費需求決定是否加 per-key single-flight。
+3. **Python 正式碼使用 `assert` 做型別縮窄**（`server/app.py:93`、`server/recognition.py:104,139`、`server/workbench.py:495`）：若以 `python -O` 執行會失效，建議改為顯式判斷。
+4. **尚未實作之既定排程模組**：模組五（`api/internal/profile`、`ai/src/dietai/analytics`、Flutter `InsightsPage`/`ProfilePage` 真實 API）、電子發票雙 QR（`api/internal/invoice`、`POST /invoices/parse` 501）、Flutter 持久化安全 Token（`flutter_secure_storage`）均為已記錄之待開發階段。
 
 ---
 
 ## 7. Technical Debt（技術債分析）
 
-| 技術債項目 | 類型 | 累積成因 | 未來維護成本與風險 |
-| --- | --- | --- | --- |
-| **前端 Node 24 測試不相容與 19 項 npm 漏洞** | 依賴與環境債 | 嚴格鎖死套件版本但未設定 `engines.node` 且尚未建立定期依賴升級節奏 | 隨 Node LTS 演進與 CVE 增加，本地測試失效與升級跨度越大（breaking changes 成本升高） |
-| **Python 無 Lockfile 且 Dockerfile 缺 OCR 依賴** | 建置與部署債 | 本機開發仰賴 `setup-dev.ps1` 與 `.venv-paddle`，Docker 映像未同步更新 | 每次正式部署或跨平台驗證都將遇「本機可跑、容器不能跑」與不可重現的套件升級故障 |
-| **Workbench 14 處 `FreeJson` 強轉與超大元件檔** | 架構與可維護債 | 實驗工具迭代快速，前期刻意保留彈性 JSON 避免頻繁改規格 | 後端調整欄位將直接引發前端白屏（因無 `ErrorBoundary`），且 1,130 行元件修改極易產生副作用 |
-| **PostgreSQL 搜尋與匯入無索引路徑** | 資料庫效能債 | 目前僅 ~2,100 筆食藥署資料與少量冷啟動產品，全表掃描延遲尚未顯現 | 當商品庫成長至數萬筆並開放 APP 搜尋時，將出現明顯查詢延遲與匯入鎖表逾時 |
-| **Flutter 初期骨架未建立統一 DI 與錯誤處理模式** | 行動端基礎債 | 模組剛起步，先以 `Fake*Repository` 與 `setState` 快速驗證 UI | 若在 4 個模組陸續串接真實 API 前未統一 `Notifier`、錯誤邊界與驗證規則，重工幅度將倍增 |
-| **多語測試覆蓋率與 CVE 掃描尚未進 CI 門檻** | QA 自動化債 | CI 著重「跑過測試與 lint」，尚未接入 `govulncheck`/`pip-audit`/`npm audit` 與覆蓋率報表 | 資安漏洞與新模組測試漏網只能靠人工定期審查發現，無法在 PR 階段自動攔截 |
+| 技術債類別 | 具體項目 | 未來維護成本與風險 |
+| --- | --- | --- |
+| **契約與產碼債** | Flutter 未接 `app/lib/gen/`；Workbench 13 處 `FreeJson` 雙重轉型；`api/CLAUDE.md` 殘留 `sqlc` 說明 | 每次修改 API 欄位需人工同步多處手寫 DTO，靜默 Runtime 失敗風險隨端點數倍增 |
+| **巨型單檔債** | `food_recognition_page.dart` (1,322)、`SweepMode.tsx` (1,130)、`appapi/handler.go` (892)、`scan_page.dart` (787) | 新功能與修 bug 易互相干擾、PR 審查困難、元件重繪範圍過大且測試趨慢 |
+| **併發與停機債** | Go `job.Service` 無取消與重啟回收；Python `RecognitionServicer` TTL Stampede；Go `auth.Service` 單機記憶體限流 | 擴充多實例或頻繁滾動部署時會出現孤兒任務、鎖定不共享與 DB 尖峰壓力 |
+| **搜尋與快取擴展債** | `pgstore/items.go` 全表掃描 + NFKC Regex；`FileCache` 無容量上限 | 產品資料量或日活躍度成長後，搜尋延遲飆升且容器磁碟會被快取耗盡 |
+| **營運與發佈債** | Dockerfile 權限／系統相依／未鎖版、Compose 缺 healthcheck、CI 缺 CVE/密鑰掃描、無 DB 備份與部署文件 | 進入正式上線階段時將產生高昂的臨時救火與合規補救成本 |
 
 ---
 
 ## 8. Improvement Roadmap（分階段改善計畫）
 
-### Phase 1：Critical / High 問題（優先修正）
-
-| 項目 | 對應問題 | 預期效益 | 影響範圍 | 修改風險 |
-| --- | --- | --- | --- | --- |
-| **Go 安全邊界修補**：限制 `multipart/` 32 MB 僅適用上傳端點；`Preprocessor` 遮蔽 5xx 原文改記 slog；Auth 加 per-IP 限流與防全域鎖死 | H-01, H-02, H-03 | 消除已確認 DoS 與正式路徑內部資訊外洩，完全恢復符合 `api/CLAUDE.md` | `api/internal/auth/`、`api/internal/workbench/` | **中**（Auth 限流邏輯須附高併發單元測試避免誤鎖合法登入） |
-| **開發環境與檔案安全修補**：`dev.mjs` 隔離父 Shell `DATABASE_URL`；`undo_renames` 加路徑邊界；Python 拒絕非 loopback 開 dev tools | H-04, H-05 | 守住規則 2（Python 唯讀）並阻斷任意檔案改名與誤暴露風險 | `workbench/scripts/dev.mjs`、`ai/src/dietai/devtools/rename_log.py`、`server/__main__.py` | **低**（不影響正常本機開發流程） |
-| **Python 核心正確性與穩定性修補**：`best_flow._judge` 改呼叫 `judge_texts`；修復 `background.py` 死鎖；修復 `PaddleEngine` 日誌環狀緩衝與 JSON 失步重啟 | H-06, H-07, H-08 | 恢復實驗評測正確性，消除串流死鎖、OCR 錯配與長駐 OOM 風險 | `ai/src/dietai/evaluation/best_flow.py`、`devtools/background.py`、`adapters/ocr/paddle.py`、`research/experiments/e2_label/run.py` | **低～中**（須補上假子行程失步與死鎖回歸測試） |
-| **Workbench 當機防護、Node 相容與高危漏洞升級**：修 `parseDoc` 原型查詢；加 `ErrorBoundary`/`errorElement`；鎖 `engines.node`（或修 Node 24 測試相容）並升級 `react-router`/`vite`/`cross-spawn` | H-09, H-10 | 消除永久當機迴圈與高危 CVE，恢復本機測試可執行性 | `workbench/src/lib/arch/model.ts`、`App.tsx`、`package.json`、`package-lock.json` | **中**（套件升級須跑完整 `lint`、`typecheck`、`test` 與 `build`） |
-| **Flutter 閃退、凍結與 Release 安全修補**：修 `BarcodeScannerPage` `clamp()` 與相機 Future 例外；修 `ColdStartPage` `try/catch/finally` 與 `BarcodeLookupNotifier` 競態；Release 隱藏端點切換並強制 HTTPS | H-11, H-12, H-13 | 消除已確認行動端閃退與畫面凍結，避免發佈版安全缺口 | `app/lib/features/scan/`、`profile/`、`core/api/`、`android/` | **低**（小範圍聚焦修正，易以 widget/unit test 驗證） |
+### Phase 1：Critical / High 風險修補（上線前阻斷項）
+1. **修正 Flutter 對話框控制器生命週期（C-01）與 SSE／401 機制（H-04, H-06）**
+   - *預期效益*：消除對話框崩潰、辨識畫面卡死與過期狀態錯亂。
+   - *影響範圍*：`app/lib/core/api/`、`app/lib/features/scan/`、`app/lib/features/diary/`。
+   - *修改風險*：低（局部 Widget 拆分與 `ApiClient` 集中回呼，易以 Widget 測試驗證）。
+2. **修正 Go 優雅停機（H-01）、Body 上限（H-02）與 Fail-Closed 認證（H-03）**
+   - *預期效益*：消除孤兒任務、修復 12 MiB 圖片上傳、杜絕新端點漏認證。
+   - *影響範圍*：`api/internal/job/`、`api/cmd/server/`、`api/internal/appapi/`、`api/internal/recognition/`。
+   - *修改風險*：中（涉及認證中介層與停機流程，須以既有與新增併發測試驗證無回歸）。
+3. **修正 Python `PostgresPortionStore` `NULL` 崩潰（H-08）與錯誤細節遮罩（H-07）**
+   - *預期效益*：避免校正載入中斷與敏感例外外洩。
+   - *影響範圍*：`ai/src/dietai/adapters/db/calibration.py`、`adapters/llm/`、`server/rpc.py`。
+   - *修改風險*：低（須同步確認工作台除錯訊息是否仍保留必要 `reason`）。
+4. **加固容器與 Flutter Release 安全預設（H-05, H-09, H-10, H-11, H-12）**
+   - *預期效益*：修復 Docker `pyzbar` 執行期缺件、消除 root 容器、鎖定映像版本、封閉 Release 任意讀檔與明文預設。
+   - *影響範圍*：`api/Dockerfile`、`ai/Dockerfile`、`deploy/docker-compose.yml`、`app/android/`、`app/lib/core/api/api_config.dart`。
+   - *修改風險*：低（須以 `docker compose up --build` 實測驗證）。
 
 ### Phase 2：架構與核心程式碼品質
+1. 解除 Python `evaluation` ↔ `devtools` 循環依賴（M-01），抽離 `config_override.py`。
+2. 修正 Flutter 分層滲漏（M-02）、非同步競態與輪詢重試（M-13, M-14），並將 `food_recognition_page.dart`、`scan_page.dart`、`appapi/handler.go`、`SweepMode.tsx` 逐步拆分為單一職責檔案（M-21）。
+3. 補齊 `openapi/workbench.yaml` `FreeJson` 型別（M-10），評估接入 `app/lib/gen/`（M-09），修正 `diary.UpdateEntry` 交易一致性（M-04）與 `pgstore/coldstart.go` 快照隔離（M-07）。
+   - *修改風險*：中（採小範圍、逐檔拆分，每步跑全套對應測試）。
 
-| 項目 | 對應問題 | 預期效益 | 影響範圍 | 修改風險 |
-| --- | --- | --- | --- | --- |
-| **後端併發與資料完整性修補**：`UploadImage` 加隨機 ObjectKey 與 `deleteObject` timeout；`DeleteAlias` 交易加 `FOR SHARE` 鎖；`write_truth` 改安全暫存檔＋鎖；`LockedOcr`/`CachedOcr` 順序對調＋損毀快取復原 | M-01, M-02, M-08, M-10 | 消除併發刪檔／漏刪別名／真值覆寫問題並釋放快取併發效能 | `api/internal/coldstart/`、`pgstore/items.go`、`ai/src/dietai/server/`、`adapters/ocr/`、`evaluation/best_flow.py` | **中**（須於 Postgres 整合測試驗證併發行為） |
-| **資料庫查詢與索引優化**：修 `fda_import.go` `COALESCE` 索引命中、`itemRepo.Search` CTE 先 `LIMIT` 後聚合、新增 `000005` migration（須由人主導）補 FK 索引 | M-03 | 大幅降低食藥署匯入持鎖時間與搜尋延遲 | `api/internal/pgstore/`、`db/migrations/`（需人審） | **低～中**（`000005` migration 須遵循規則 3 由人主導並驗證 up/down） |
-| **Go 可靠性與錯誤碼對齊**：修 `httpmw.Recover` stack trace 與串流保護；`DATABASE_URL` 未設時統一回 503；`appapi` 5xx 補 `request_id` | M-04, M-05, L-02 | 提升線上除錯能力與規格一致性 | `api/internal/platform/httpmw/`、`workbench/`、`appapi/` | **低** |
-| **前端狀態與體驗修正＋移除誤提交檔案**：修 `useStream` timer、`BestFlow` 上傳快取、`flowPresets` 驗證、`FolderPicker` 鍵盤、`ImageSourcePanel` 拖曳、`<MainView scroll>`；`git rm ai/_photos_a.png/clean_0.png` | M-11, M-12, M-16 | 改善穩定性、操作體驗與 Git 整潔度 | `workbench/src/`、`ai/_photos_a.png/` | **低** |
-| **Flutter 分層解耦與契約嚴格化**：解除 UI 對 `fake_*` 直接依賴、清死控制項、對齊 `content_unit` 列舉與驗證上下限、補 `ApiClient` 邊界與 `close()` | M-14, M-15 | 降低後續串接真實 API 的改動成本 | `app/lib/` | **低** |
+### Phase 3：測試與安全性深化
+1. 在 CI 補上 `govulncheck`、`npm audit`、secret scanning，並鎖定 `@redocly/cli` 版本（M-18）。
+2. 補齊安全縱深：`crossSite` Origin scheme 與可信代理設定（M-06）、`httpmw` CSP/HSTS 與 `Recover` `request_id`（M-08）、`aiclient` 可選 TLS（M-09）、LLM `<`/`>` 跳脫（M-15）、`devtools` symlink/undo 檢查（M-16）。
+3. 補齊 Flutter `ApiClient`/`AuthNotifier`/401 測試，修正 Workbench `act(...)` 警告（L-10），提升 Go `cmd/server` 與本機整合測試可執行性。
+   - *修改風險*：低至中。
 
-### Phase 3：測試與安全性改善
-
-| 項目 | 對應問題 | 預期效益 | 影響範圍 | 修改風險 |
-| --- | --- | --- | --- | --- |
-| **容器與依賴鎖定治理**：建立 Python lockfile；修正 `ai/Dockerfile` OCR 依賴與非 root；`api/Dockerfile` 改 `:nonroot`；鎖定 `migrate/migrate` tag；Flutter 鎖 `material_ui: ^1.14.0` 與 SDK 約束 | M-07, M-10, M-14 | 確保容器開箱可用、建置可重現與最小權限執行 | `ai/Dockerfile`、`api/Dockerfile`、`deploy/`、`ai/pyproject.toml`、`app/pubspec.yaml` | **中**（容器建置與 OCR 映像體積需實測調整） |
-| **縱深防禦與資源防護**：Go 補安全標頭、`MinIO.Get`/`parseZipFile` 讀取上限；Python 補 `variants.py` `split` 驗證、設定上界、`PostgresCatalog` 連線池與逾時 | M-05, M-06, M-09 | 提升系統抗異常輸入與資源耗盡能力 | `api/internal/platform/`、`product/fda/`、`ai/src/dietai/` | **低～中** |
-| **測試護欄升級**：CI 接入 `npm audit`／`govulncheck`／`pip-audit` 與覆蓋率報告；補齊 `/m3/catalog` 與 `/m1/results/adaptive` Playwright E2E、`cmd/wbuser` 測試、`000001`–`000002` down 測試、Flutter 嚴格 lint 與錯誤邊界測試 | M-13, L-07, L-10 | 將安全漏洞與回歸缺陷自動攔截在 PR 階段 | `.github/workflows/ci.yml`、`workbench/e2e/`、`api/`、`app/` | **低** |
-
-### Phase 4：效能、文件及其他優化
-
-| 項目 | 對應問題 | 預期效益 | 影響範圍 | 修改風險 |
-| --- | --- | --- | --- | --- |
-| **大型檔案漸進拆分與 DRY 收斂**：拆分 `SweepMode.tsx`、`Inspector.tsx`、`preprocess/config.py`，抽離共用 helper，將穩定 `FreeJson` 升格進 OpenAPI | M-13, L-03 | 降低認知負荷與跨檔同步成本 | `workbench/src/`、`ai/src/`、`api/internal/` | **低**（採小步漸進，不一次大重構） |
-| **前端純度與微效能優化**：修 `useLastDefined`/`useItems` 純度、`ServiceStatus` 改輕量健康檢查、按需渲染匯出 SVG、無障礙表格鍵盤支援、CSV 公式中和 | M-12, L-05, L-06 | 符合 React 19 與無障礙標準，減少冗餘負載 | `workbench/src/`、`workbench/scripts/` | **低** |
-| **文件與專案衛生收尾**：更新 `CODEOWNERS`、清理 47 條已合併本機分支、同步 `api/CLAUDE.md`/`Makefile`/`app/README.md`、補寫正式部署與資料庫備份還原手冊、修 PowerShell 腳本空 PATH 問題 | L-01, L-08, L-09, I-04 | 消除文件漂移，建立產品上線前的運維標準 | `.github/CODEOWNERS`、`docs/`、`Makefile`、`scripts/` | **低** |
+### Phase 4：效能、文件與套件優化
+1. 資料庫補齊 FK 索引（M-05）與目錄搜尋 `pg_trgm` GIN 優化（M-03）；Go 加入 per-user 任務上限與 O(1) Auth LRU（M-05a, M-05b）。
+2. Python `FileCache` 加入容量／TTL 上限（M-11）、`RecognitionServicer` 修正 TTL Stampede（M-17）、`OCR_EXECUTOR` 停機清理（M-12）、精簡 `ai/Dockerfile` 未使用依賴（M-20）；鎖定 `material_ui: ^1.14.0`（M-21）。
+3. 清理 `ai/_photos_a.png/clean_0.png` 與死碼（L-06），同步更新 `README.md`、`workbench/README.md`、`api/CLAUDE.md` 並補上 DB Schema、環境變數與正式部署／備份文件（L-08）。
+   - *修改風險*：低。
 
 ---
 
-## 9. Final Assessment（最終綜合評估）
+## 9. Final Assessment
 
 1. **目前是否符合基本 Clean Code 原則？**
-   **大致符合（部分需改善）。** 各語言皆具備嚴格靜態分析（`mypy --strict`、`go vet`、`eslint`、`flutter analyze` 均零錯誤），命名清楚、核心層純淨且無過度抽象。但在部分核心頁面與設定檔（600–1,431 行）、局部 DRY 重複、以及新建立的 Flutter 頁面死控制項上仍有整理空間。
-
+   **部分符合**。格式、型別、命名與核心純函式紀律極佳，但多個核心頁面與 handler 已膨脹至 800–1,300+ 行，且存在跨檔重複邏輯與少量死碼，需進行漸進式拆分。
 2. **是否符合基本軟體工程要求？**
-   **符合架構與流程要求，但可靠性與依賴治理尚有缺口。** 專案在規格驅動開發、CI 護欄、ADR 決策紀錄與資料庫契約隔離上表現突出；惟在 Node 24 測試相容性、19 項 npm 漏洞、Python lockfile 與容器執行可用性、以及數個已確認的併發／例外處理缺陷補齊前，尚未達嚴格的生產就緒標準。
-
+   **部分符合（接近良好）**。規格驅動、測試文化、Git 紀律與 CI 驗證遠勝一般專題；但優雅停機、資安 fail-closed 預設、容器最小權限與行動端連線生命週期仍須補強。
 3. **是否具備良好的可維護性？**
-   **具備良好基礎。** 文件（`CLAUDE.md`、`module-map.md`、ADR、審查紀錄）完整度遠超平均水準，模組邊界清晰，且沒有循環依賴與無謂抽象層。只要按部就班拆分少數超長檔案並補齊 `ErrorBoundary` 與回歸測試，長期維護成本可控。
-
+   **具備良好基礎，但局部已有維護壓力**。清晰的 `CLAUDE.md`、ADR 與依賴反轉大幅降低理解成本；只要拆分巨型檔案並補齊前後端產生型別，長期維護成本可控。
 4. **是否具備良好的可擴充性？**
-   **具備良好可擴充性。** 模組四（LLM 辨識校正）與模組五（缺口與建議）已在目錄結構、資料庫（`pgvector`、`jobs`）與 gRPC／OpenAPI 契約中預留清晰掛載點，不須推倒既有架構即可演進；但資料庫搜尋索引與 Python DB 連線池需在資料量與流量成長前先到位。
-
+   **具備中上水準的可擴充性**。新增前處理方法、辨識規則或 REST/gRPC 端點都有明確擴充點；但在多實例水平擴展與大量產品搜尋前，需處理單機記憶體狀態（Auth/Job）與目錄搜尋索引。
 5. **是否適合進一步產品化？**
-   **架構方向適合，但須先完成 Phase 1 與部分 Phase 3 後再對外試營運。** 特別是 Go 認證／本文上限與錯誤遮蔽、Flutter Release 安全設定、容器化 OCR 可用性、npm 漏洞升級、以及正式環境 TLS／資料庫備份還原 SOP，皆為對外產品化前的必要門檻。
+   **有條件適合**——架構路線正確且值得繼續產品化，但**必須先完成 Phase 1（Critical / High）修正**，並補齊正式部署、備份復原、Flutter Release 簽章與 CI 漏洞掃描後，方可對外上線。
 
-6. **最優先應改善的五個問題是什麼？**
-   1. **Go 正式 API 安全防護缺口（[H-01](#h-01-go-認證模組全域登入鎖定-dos-風險maxtrackedusernames-耗盡取消計次無-ip-限流)＋[H-02](#h-02-go-workbench-json-端點-1-mb-本文上限可透過偽造-content-type-multipart-繞過至-32-mb)＋[H-03](#h-03-正式冷啟動路徑-preprocessorpreprocess-洩漏內部錯誤原文並永久寫入資料庫)）**：封堵認證全域鎖定 DoS、JSON 32 MB 繞過與冷啟動內部錯誤外洩。
-   2. **Python 服務穩定性與核心正確性缺陷（[H-06](#h-06-python-evaluationbest_flowpy-_judge-將多條碼歧義誤判為-correct)＋[H-07](#h-07-python-devtoolsbackgroundpy-progress_events-在-discard-失敗時永久死鎖)＋[H-08](#h-08-python-paddleengine-暫存日誌無限成長oom-風險與-jsonloads-協定失步)）**：修正多條碼誤判、背景任務死鎖與 PaddleOCR 子行程日誌洩漏／協定失步。
-   3. **Workbench 測試環境相容性、高危套件漏洞與防當機護欄（[H-09](#h-09-react-workbench-parsedoc-原型屬性查找造成永久當機迴圈且全站無-errorboundary)＋[H-10](#h-10-react-workbench-測試於-nodejs-24-下全面失敗125267且-npm-audit-檢出-19-項已知漏洞)）**：恢復本地測試可執行性、升級含 Critical/High 漏洞之套件、修復 `parseDoc` 原型查詢並加上全站 `ErrorBoundary`。
-   4. **開發／檔案安全邊界修補（[H-04](#h-04-workbenchscriptsdevmjs-可能將寫入權限-database_url-洩漏給-python-服務違反規則-2)＋[H-05](#h-05-python-undo_renames-未限制路徑邊界任意檔案改名風險且開發模式未防範非-loopback-綁定)）**：杜絕 `dev.mjs` 將寫入型 `DATABASE_URL` 洩漏給 Python，並限制 `undo_renames` 路徑範圍與非 loopback 開發模式啟動。
-   5. **Flutter 行動端已確認閃退、凍結與 Release 安全修補（[H-11](#h-11-flutter-coldstartpage-非同步未捕獲例外凍結介面且-barcodelookupnotifier-存在競態覆寫與缺少-refmounted-防護)＋[H-12](#h-12-flutter-barcodescannerpage-在狹窄視窗下-clamp-必然閃退且相機控制-future-未處理例外)＋[H-13](#h-13-flutter-release-建置暴露執行期任意-http-端點切換明文預設值與-debug-key-簽署)）**：修復 `clamp()` 閃退、未捕獲例外凍結畫面、查詢競態以及 Release 版明文 HTTP 與簽署設定。
+### 最優先應改善的五個問題
+1. **[C-01] Flutter 對話框退場動畫期間提前 `dispose()` `TextEditingController`**（直接造成操作崩潰）。
+2. **[H-01] Go `job.Service` 優雅停機逾時與孤兒 `running` 任務**（每次部署／重啟都可能產生永久卡住的任務）。
+3. **[H-03] Go `appapi` 認證採 fail-open 白名單**（高風險結構性資安隱患，修正成本極低）。
+4. **[H-04] Flutter SSE 缺讀取逾時、離頁漏取消訂閱與回前景漏補齊**（行動網路下核心辨識流程易卡死並洩漏連線）。
+5. **[H-08 + H-02] Python `PostgresPortionStore` SQL `NULL` 崩潰與 Go 12 MiB 影像 Base64 超出 16 MiB 上限**（兩者皆為明確可重現的執行期功能故障，且修補範圍極小）。
 
 ---
 
-> [!IMPORTANT]
-> **Phase 1 稽核已完成，未修改任何專案原始碼。** 請審閱本報告並確認優先處理範圍；待您明確授權後，才會進入 **Phase 2（小範圍、漸進式修正與回歸測試）**。
+> **Phase 1 稽核完畢**。本報告所有結論均基於實際原始碼檢視與本機唯讀工具驗證，未修改任何專案原始碼。請確認報告內容與改善優先順序，待您授權後再進入 **Phase 2** 進行小範圍、漸進式修正與回歸驗證。

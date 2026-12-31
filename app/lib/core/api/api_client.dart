@@ -15,16 +15,21 @@ class ApiClient {
     required this.baseUrl,
     http.Client? httpClient,
     this.timeout = const Duration(seconds: 15),
+    this.sseReadTimeout = const Duration(seconds: 30),
     String? Function()? tokenGetter,
+    void Function(String message)? onUnauthorized,
   }) : _http = httpClient ?? http.Client(),
        _ownsClient = httpClient == null,
-       _tokenGetter = tokenGetter;
+       _tokenGetter = tokenGetter,
+       _onUnauthorized = onUnauthorized;
 
   final String baseUrl;
   final http.Client _http;
   final bool _ownsClient;
   final Duration timeout;
+  final Duration sseReadTimeout;
   final String? Function()? _tokenGetter;
+  final void Function(String message)? _onUnauthorized;
 
   /// 若由 ApiClient 自行建立底層 http.Client，釋放其連線資源。
   void close() {
@@ -227,25 +232,33 @@ class ApiClient {
     final dataLines = <String>[];
     final lines = response.stream
         .transform(utf8.decoder)
-        .transform(const LineSplitter());
-    await for (final line in lines) {
-      if (line.isEmpty) {
-        if (dataLines.isNotEmpty) {
-          yield dataLines.join('\n');
-          dataLines.clear();
+        .transform(const LineSplitter())
+        .timeout(sseReadTimeout);
+    try {
+      await for (final line in lines) {
+        if (line.isEmpty) {
+          if (dataLines.isNotEmpty) {
+            yield dataLines.join('\n');
+            dataLines.clear();
+          }
+          continue;
         }
-        continue;
-      }
-      if (line.startsWith(':')) {
-        continue; // keepalive 註解行
-      }
-      if (line.startsWith('data:')) {
-        var payload = line.substring(5);
-        if (payload.startsWith(' ')) {
-          payload = payload.substring(1);
+        if (line.startsWith(':')) {
+          continue; // keepalive 註解行
         }
-        dataLines.add(payload);
+        if (line.startsWith('data:')) {
+          var payload = line.substring(5);
+          if (payload.startsWith(' ')) {
+            payload = payload.substring(1);
+          }
+          dataLines.add(payload);
+        }
       }
+    } on TimeoutException {
+      throw const ApiException(
+        code: 'NETWORK_TIMEOUT',
+        message: '即時進度串流逾時，將改以輪詢補齊結果。',
+      );
     }
     if (dataLines.isNotEmpty) {
       yield dataLines.join('\n');
@@ -297,6 +310,11 @@ class ApiClient {
   }
 
   ApiException _parseError(http.Response response) {
+    ApiException parsed = ApiException(
+      code: 'HTTP_${response.statusCode}',
+      message: '請求失敗（HTTP ${response.statusCode}）',
+      statusCode: response.statusCode,
+    );
     try {
       final raw = utf8.decode(response.bodyBytes);
       final decoded = jsonDecode(raw);
@@ -305,7 +323,7 @@ class ApiClient {
         final message = decoded['message'];
         final field = decoded['field'];
         final gtin = decoded['gtin'];
-        return ApiException(
+        parsed = ApiException(
           code: code is String && code.isNotEmpty
               ? code
               : 'HTTP_${response.statusCode}',
@@ -320,11 +338,11 @@ class ApiClient {
     } on FormatException {
       // 回傳非 JSON 時改用狀態碼建立錯誤。
     }
-    return ApiException(
-      code: 'HTTP_${response.statusCode}',
-      message: '請求失敗（HTTP ${response.statusCode}）',
-      statusCode: response.statusCode,
-    );
+    if (parsed.statusCode == 401 &&
+        (_tokenGetter?.call()?.isNotEmpty ?? false)) {
+      _onUnauthorized?.call(parsed.message);
+    }
+    return parsed;
   }
 }
 
@@ -341,5 +359,7 @@ final apiClientProvider = Provider<ApiClient>((ref) {
     baseUrl: baseUrl,
     httpClient: client,
     tokenGetter: () => ref.read(authTokenProvider),
+    onUnauthorized: (message) =>
+        ref.read(authUnauthorizedEventProvider.notifier).notify(message),
   );
 });

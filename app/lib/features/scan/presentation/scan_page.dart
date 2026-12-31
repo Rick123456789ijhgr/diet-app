@@ -286,7 +286,6 @@ class _ProductResultCard extends ConsumerStatefulWidget {
 }
 
 class _ProductResultCardState extends ConsumerState<_ProductResultCard> {
-  static final RegExp _positiveDecimalPattern = RegExp(r'^[0-9]+(\.[0-9]+)?$');
   int _selectedIndex = 0;
   bool _isLogging = false;
 
@@ -300,88 +299,10 @@ class _ProductResultCardState extends ConsumerState<_ProductResultCard> {
 
   Future<void> _openLogToDiaryDialog() async {
     final product = widget.product;
-    final defaultAmount = product.servingSize ?? product.netContent ?? '100';
-    final gramsController = TextEditingController(text: defaultAmount);
-    final noteController = TextEditingController();
-    var selectedMeal = MealType.lunch;
-    String? error;
-
     try {
       final confirmed = await showDialog<(MealType, String, String)>(
         context: context,
-        builder: (dialogContext) => StatefulBuilder(
-          builder: (context, setDialogState) => AlertDialog(
-            title: const Text('加入飲食紀錄 · Log to Diary'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  product.name,
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<MealType>(
-                  key: const Key('barcode_log_meal_type'),
-                  initialValue: selectedMeal,
-                  decoration: const InputDecoration(
-                    labelText: '餐別 · Meal Type',
-                  ),
-                  items: [
-                    for (final mt in MealType.values)
-                      DropdownMenuItem(value: mt, child: Text(mt.displayLabel)),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) {
-                      setDialogState(() => selectedMeal = v);
-                    }
-                  },
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('barcode_log_grams_input'),
-                  controller: gramsController,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: InputDecoration(
-                    labelText: '份量 (${product.contentUnit}) · Amount',
-                    errorText: error,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('barcode_log_note_input'),
-                  controller: noteController,
-                  decoration: const InputDecoration(labelText: '備註（選填）· Note'),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('取消 · Cancel'),
-              ),
-              FilledButton(
-                key: const Key('barcode_log_confirm_button'),
-                onPressed: () {
-                  final raw = gramsController.text.trim();
-                  final parsed = double.tryParse(raw);
-                  if (!_positiveDecimalPattern.hasMatch(raw) ||
-                      parsed == null ||
-                      parsed <= 0) {
-                    setDialogState(() => error = '請輸入大於 0 的數字');
-                    return;
-                  }
-                  Navigator.of(
-                    dialogContext,
-                  ).pop((selectedMeal, raw, noteController.text.trim()));
-                },
-                child: const Text('儲存 · Save'),
-              ),
-            ],
-          ),
-        ),
+        builder: (_) => _LogToDiaryDialog(product: product),
       );
       if (!mounted || confirmed == null) return;
 
@@ -424,8 +345,6 @@ class _ProductResultCardState extends ConsumerState<_ProductResultCard> {
         context,
       ).showSnackBar(const SnackBar(content: Text('寫入紀錄失敗，請稍後再試')));
     } finally {
-      gramsController.dispose();
-      noteController.dispose();
       if (mounted) {
         setState(() => _isLogging = false);
       }
@@ -782,6 +701,111 @@ class _UpcomingActionCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 獨立 StatefulWidget 對話框，確保 `TextEditingController` 於退場動畫結束後由 `State.dispose()` 釋放。
+class _LogToDiaryDialog extends StatefulWidget {
+  const _LogToDiaryDialog({required this.product});
+
+  final Product product;
+
+  @override
+  State<_LogToDiaryDialog> createState() => _LogToDiaryDialogState();
+}
+
+class _LogToDiaryDialogState extends State<_LogToDiaryDialog> {
+  static final RegExp _positiveDecimalPattern = RegExp(r'^[0-9]+(\.[0-9]+)?$');
+
+  late final TextEditingController _gramsController;
+  final TextEditingController _noteController = TextEditingController();
+  MealType _selectedMeal = MealType.lunch;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final defaultAmount =
+        widget.product.servingSize ?? widget.product.netContent ?? '100';
+    _gramsController = TextEditingController(text: defaultAmount);
+  }
+
+  @override
+  void dispose() {
+    _gramsController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final raw = _gramsController.text.trim();
+    final parsed = double.tryParse(raw);
+    if (!_positiveDecimalPattern.hasMatch(raw) ||
+        parsed == null ||
+        parsed <= 0) {
+      setState(() => _error = '請輸入大於 0 的數字');
+      return;
+    }
+    Navigator.of(
+      context,
+    ).pop((_selectedMeal, raw, _noteController.text.trim()));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final product = widget.product;
+    return AlertDialog(
+      title: const Text('加入飲食紀錄 · Log to Diary'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(product.name, style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<MealType>(
+            key: const Key('barcode_log_meal_type'),
+            initialValue: _selectedMeal,
+            decoration: const InputDecoration(labelText: '餐別 · Meal Type'),
+            items: [
+              for (final mt in MealType.values)
+                DropdownMenuItem(value: mt, child: Text(mt.displayLabel)),
+            ],
+            onChanged: (v) {
+              if (v != null) {
+                setState(() => _selectedMeal = v);
+              }
+            },
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const Key('barcode_log_grams_input'),
+            controller: _gramsController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: '份量 (${product.contentUnit}) · Amount',
+              errorText: _error,
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const Key('barcode_log_note_input'),
+            controller: _noteController,
+            decoration: const InputDecoration(labelText: '備註（選填）· Note'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消 · Cancel'),
+        ),
+        FilledButton(
+          key: const Key('barcode_log_confirm_button'),
+          onPressed: _submit,
+          child: const Text('儲存 · Save'),
+        ),
+      ],
     );
   }
 }

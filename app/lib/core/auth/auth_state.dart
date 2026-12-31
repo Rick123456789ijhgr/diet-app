@@ -96,8 +96,18 @@ class AuthState {
 }
 
 class AuthNotifier extends Notifier<AuthState> {
+  int _authEpoch = 0;
+
   @override
-  AuthState build() => const AuthState();
+  AuthState build() {
+    ref.listen<String?>(authUnauthorizedEventProvider, (_, next) {
+      if (next != null && state.session != null) {
+        clearExpiredSession(next);
+        ref.read(authUnauthorizedEventProvider.notifier).clear();
+      }
+    });
+    return const AuthState();
+  }
 
   /// 以帳號與密碼向 Go API 登入，成功後保存 Bearer Token。
   Future<bool> login({
@@ -108,21 +118,22 @@ class AuthNotifier extends Notifier<AuthState> {
       state = const AuthState(errorMessage: '請輸入帳號與密碼。');
       return false;
     }
+    final epoch = ++_authEpoch;
     state = AuthState(session: state.session, isLoading: true);
     try {
       final session = await ref
           .read(authRepositoryProvider)
           .login(username: username, password: password);
-      if (!ref.mounted) return false;
+      if (!ref.mounted || epoch != _authEpoch) return false;
       ref.read(authTokenProvider.notifier).setToken(session.token);
       state = AuthState(session: session);
       return true;
     } on ApiException catch (e) {
-      if (!ref.mounted) return false;
+      if (!ref.mounted || epoch != _authEpoch) return false;
       state = AuthState(session: state.session, errorMessage: e.message);
       return false;
     } on Exception {
-      if (!ref.mounted) return false;
+      if (!ref.mounted || epoch != _authEpoch) return false;
       state = AuthState(
         session: state.session,
         errorMessage: '登入時發生未預期的錯誤，請稍後再試。',
@@ -133,19 +144,21 @@ class AuthNotifier extends Notifier<AuthState> {
 
   /// 登出並清除本機工作階段（即使伺服器撤銷失敗也會清除本機 token）。
   Future<void> logout() async {
+    final epoch = ++_authEpoch;
     state = AuthState(session: state.session, isLoading: true);
     try {
       await ref.read(authRepositoryProvider).logout();
     } on Exception {
       // 忽略網路或過期錯誤，確保本機狀態可正常登出。
     }
-    if (!ref.mounted) return;
+    if (!ref.mounted || epoch != _authEpoch) return;
     ref.read(authTokenProvider.notifier).setToken(null);
     state = const AuthState();
   }
 
   /// 伺服器回傳 401 時清除過期工作階段。
   void clearExpiredSession([String? message]) {
+    _authEpoch++;
     ref.read(authTokenProvider.notifier).setToken(null);
     state = AuthState(errorMessage: message ?? '登入已過期，請重新登入。');
   }

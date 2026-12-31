@@ -74,26 +74,22 @@ type Options struct {
 }
 
 // MaxBodyBytes 是一般 APP API 請求本文的上限（64 KiB）。
-// MaxRecognitionBodyBytes 是食物辨識端點（含 base64 照片）的本文上限（16 MiB）。
+// MaxRecognitionBodyBytes 是食物辨識端點（含 base64 照片與 JSON 外殼）的本文上限：
+// 12 MiB 原圖經 Base64 編碼約 16 MiB，外加 64 KiB 供 JSON 欄位與 hint 使用。
 const (
 	MaxBodyBytes            = 64 << 10
-	MaxRecognitionBodyBytes = 16 << 20
+	MaxRecognitionBodyBytes = (12<<20)*4/3 + (64 << 10)
 )
 
 type tokenKey struct{}
 
-// protectedOperations 列出必須提供合法 Bearer Token 的 OpenAPI operationID。
-var protectedOperations = map[string]bool{
-	"Logout":             true,
-	"GetCurrentUser":     true,
-	"SearchCatalogItems": true,
-	"RecognizeFood":      true,
-	"GetJob":             true,
-	"StreamJobEvents":    true,
-	"ListDiaryEntries":   true,
-	"CreateDiaryEntry":   true,
-	"UpdateDiaryEntry":   true,
-	"DeleteDiaryEntry":   true,
+// publicOperations 列出不需要 Bearer Token 的公開 OpenAPI operationID。
+// 認證採 fail-closed：未列入此表的任何新端點預設皆須通過 Bearer 認證。
+var publicOperations = map[string]bool{
+	"GetHealth":           true,
+	"Login":               true,
+	"GetProductByBarcode": true,
+	"ParseInvoice":        true,
 }
 
 // Register 把 APP API 的路由註冊到 mux（含 GET /healthz）。
@@ -140,7 +136,7 @@ func Register(mux *http.ServeMux, opts Options) {
 
 func bearerAuthMiddleware(authSvc AuthService) api.StrictMiddlewareFunc {
 	return func(f api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
-		if !protectedOperations[operationID] {
+		if publicOperations[operationID] {
 			return f
 		}
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
